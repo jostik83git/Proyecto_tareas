@@ -91,7 +91,7 @@ function HistorialTareas() {
           {tareas.map(t => (
             <React.Fragment key={t.id}>
               <tr style={{borderBottom: '1px solid #eee'}}>
-                <td style={{padding: 8}}>{t.fecha_creacion ? new Date(t.fecha_creacion).toLocaleString() : ''}</td>
+                <td style={{padding: 8}}>{t.fecha_creacion ? new Date(t.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : ''}</td>
                 <td style={{padding: 8}}>{t.titulo}</td>
                 <td style={{padding: 8}}>{t.estado}</td>
                 <td style={{padding: 8}}>{AREAS.find(a => a.id === t.area_actual_id)?.nombre || t.area_actual_id}</td>
@@ -109,7 +109,7 @@ function HistorialTareas() {
                       {(historiales[t.id] || []).length === 0 && <li>No hay observaciones.</li>}
                       {(historiales[t.id] || []).map(h => (
                         <li key={h.id}>
-                          <b>{h.fecha} - {h.usuario} ({h.area}):</b> {h.estado} <br />
+                          <b>{new Date(h.fecha).toLocaleString('es-CO', { timeZone: 'America/Bogota' })} - {h.usuario} ({h.area}):</b> {h.estado} <br />
                           {h.comentario}
                         </li>
                       ))}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef } from 'react';
+import React, { useEffect, useState, useRef, useMemo } from 'react';
 import api from '../api';
 
 const AREAS = [
@@ -26,7 +26,7 @@ function SeguimientoPublico() {
 
   // Carrusel de tareas
   const [indiceCarrusel, setIndiceCarrusel] = useState(0);
-  const tareasPorVista = 5;
+  const tareasPorVista = 6;
   const intervaloRef = useRef(null);
   useEffect(() => {
     // Limpiar cualquier intervalo previo
@@ -97,18 +97,109 @@ function SeguimientoPublico() {
     return () => clearInterval(interval);
   }, []);
 
-  // Barra de avance igual que en Home
+  // --- Mejoras: carga de usuarios y resolución de áreas desde historial ---
+  // Nuevo: lista de usuarios para mapear email->área
+  const [usuarios, setUsuarios] = useState([]);
+
+  // Nuevo: cargar usuarios para mapear email->área (si el backend ofrece /api/usuarios)
+  useEffect(() => {
+    api.get('/api/usuarios')
+      .then(r => {
+        if (Array.isArray(r.data)) setUsuarios(r.data);
+      })
+      .catch(() => {
+        setUsuarios([]); // endpoint puede no existir, no romper la app
+      });
+  }, []);
+
+  // Helpers: normalizar y mapa de email->áreaNombre
+  const normalize = (s) => {
+    if (!s && s !== '') return '';
+    try {
+      return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    } catch {
+      return String(s).toLowerCase();
+    }
+  };
+
+  const emailToAreaNombre = useMemo(() => {
+    const map = {};
+    usuarios.forEach(u => {
+      const email = (u.email || u.correo || u.usuario_email || '').toLowerCase();
+      if (!email) return;
+      const areaFromUser = u.area || u.area_nombre || u.area_actual || (Array.isArray(u.areas) && u.areas.length > 0 ? (() => {
+        const id = u.areas[0];
+        const a = AREAS.find(x => x.id === id);
+        return a ? a.nombre : undefined;
+      })() : undefined);
+      if (areaFromUser) map[email] = areaFromUser;
+    });
+    return map;
+  }, [usuarios]);
+
+  // Helper: intenta resolver área real de una entrada de historial
+  const resolveAreaFromHistEntry = (h) => {
+    if (!h) return undefined;
+    // 1) si el historial trae area explícita, usarla
+    if (h.area) return h.area;
+    if (h.area_nombre) return h.area_nombre;
+    // 2) intentar obtener por email en la entrada histórica
+    const possibleEmail = (h.usuario_email || h.email || h.correo || '');
+    if (possibleEmail && typeof possibleEmail === 'string' && possibleEmail.includes('@')) {
+      const areaFromMap = emailToAreaNombre[possibleEmail.toLowerCase()];
+      if (areaFromMap) return areaFromMap;
+    }
+    // 3) si la entrada trae usuario (puede ser "Nombre (Área)" o "Nombre (email)" o nombre solo), intentar extraer
+    if (h.usuario) {
+      // extraer contenido entre paréntesis, por ejemplo "Maria (Contabilidad)" -> Contabilidad
+      const betweenParens = String(h.usuario).match(/\(([^)]+)\)/);
+      if (betweenParens && betweenParens[1]) {
+        return betweenParens[1].trim();
+      }
+      // extraer email si está dentro del string
+      const m = String(h.usuario).match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+      if (m && m[1]) {
+        const areaFromMap = emailToAreaNombre[m[1].toLowerCase()];
+        if (areaFromMap) return areaFromMap;
+      }
+      // intentar buscar usuario por nombre en usuarios cargados
+      const nombreNorm = normalize(h.usuario);
+      const found = usuarios.find(u => normalize(u.nombre || u.usuario_nombre || u.nombre_completo || '') === nombreNorm);
+      if (found) {
+        const areaFromUser = found.area || found.area_nombre || found.area_actual || (Array.isArray(found.areas) && AREAS.find(a=>a.id===found.areas[0])?.nombre);
+        if (areaFromUser) return areaFromUser;
+      }
+    }
+    // 4) fallback: si la entrada trae usuario_nombre, intentar buscar por ese nombre
+    if (h.usuario_nombre) {
+      const nombreNorm = normalize(h.usuario_nombre);
+      const found = usuarios.find(u => normalize(u.nombre || u.usuario_nombre || u.nombre_completo || '') === nombreNorm);
+      if (found) {
+        const areaFromUser = found.area || found.area_nombre || found.area_actual || (Array.isArray(found.areas) && AREAS.find(a=>a.id===found.areas[0])?.nombre);
+        if (areaFromUser) return areaFromUser;
+      }
+    }
+    // último recurso: undefined
+    return undefined;
+  };
+
+  // Barra de avance igual que en Home (ahora usando resolveAreaFromHistEntry y normalize)
   const renderBarraAvance = (tarea) => {
     const areasTarea = tarea.areas_responsables && tarea.areas_responsables.length > 0
       ? AREAS.filter(a => tarea.areas_responsables.includes(a.id))
-      : [];
+      : AREAS;
     if (areasTarea.length === 0) {
       return <span style={{color:'#888'}}>Sin áreas</span>;
     }
     const hist = historiales[tarea.id] || [];
-    // Para cada área, buscar el último estado registrado
+    // Para cada área, buscar el último estado registrado (comparación normalizada)
     const estadosPorArea = areasTarea.map(area => {
-      const obs = hist.filter(h => h.area === area.nombre);
+      const areaNorm = normalize(area.nombre);
+      // filtrar historial comparando área resuelta de cada entrada
+      const obs = hist.filter(h => {
+        const resolved = resolveAreaFromHistEntry(h) || '';
+        return normalize(resolved) === areaNorm;
+      });
       if (obs.length === 0) return 'Pendiente';
       return obs[obs.length - 1].estado || 'Pendiente';
     });
@@ -219,7 +310,7 @@ function SeguimientoPublico() {
                 const estadoGlobal = getEstadoGlobal(t);
                 return (
                   <tr key={t.id} style={{borderBottom: '1px solid #eee'}}>
-                    <td style={{padding: 8}}>{t.fecha_creacion ? new Date(t.fecha_creacion).toLocaleString() : ''}</td>
+                    <td style={{padding: 8}}>{t.fecha_creacion ? new Date(t.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : ''}</td>
                     <td style={{padding: 8}}>{t.usuario_nombre || t.usuario_responsable || t.creador || <span style={{color:'#888'}}>Sin usuario</span>}</td>
                     <td style={{padding: 8}}>{t.titulo}</td>
                     <td style={{padding: 8, maxWidth: 220, whiteSpace: 'pre-line', overflowWrap: 'break-word'}}>{t.detalle || t.descripcion || <span style={{color:'#888'}}>Sin detalle</span>}</td>
@@ -231,7 +322,7 @@ function SeguimientoPublico() {
                     <td style={{padding: 8}}>{renderBarraAvance(t)}</td>
                     <td style={{padding: 8}}>{t.fecha_entrega || <span style={{color:'#888'}}>Sin fecha</span>}</td>
                     <td style={{padding: 8}}>
-                      {t.fecha_actualizacion ? new Date(t.fecha_actualizacion).toLocaleString() : ''}<br />
+                      {t.fecha_actualizacion ? new Date(t.fecha_actualizacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : ''}<br />
                       <span style={{fontSize: 11, color: '#888'}}>{t.area || ''}</span>
                     </td>
                   </tr>

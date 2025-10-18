@@ -11819,14 +11819,14 @@ function Home() {
         tareas.map((t2) => {
           const estadoGlobal = getEstadoGlobal(t2);
           return /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { style: { borderBottom: "1px solid #eee" }, children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString() : "" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "" }),
             /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(Link, { to: `/tarea/${t2.id}`, children: t2.titulo }) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { background: estadoGlobal.color, color: "#fff", padding: "2px 10px", borderRadius: 8 }, children: estadoGlobal.texto }) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: renderBarraAvance(t2) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.usuario_nombre || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin usuario" }) }),
             /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_entrega || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin fecha" }) }),
             /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { style: { padding: 8 }, children: [
-              t2.fecha_actualizacion ? new Date(t2.fecha_actualizacion).toLocaleString() : "",
+              t2.fecha_actualizacion ? new Date(t2.fecha_actualizacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "",
               /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
               /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { fontSize: 11, color: "#888" }, children: t2.area || "" })
             ] })
@@ -11868,15 +11868,50 @@ function Login() {
       setError(((_b = (_a = err.response) == null ? void 0 : _a.data) == null ? void 0 : _b.error) || "Error al iniciar sesión");
     }
   };
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { children: "Iniciar Sesión" }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: handleSubmit, children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "email", placeholder: "Correo", value: email, onChange: (e) => setEmail(e.target.value) }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "password", placeholder: "Contraseña", value: password, onChange: (e) => setPassword(e.target.value) }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "submit", children: "Entrar" })
+  return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "login-page", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "login-card", children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { className: "login-header", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("img", { src: "/assets/logo.png", alt: "AireComed", className: "login-logo", onError: (e) => {
+        e.target.style.display = "none";
+      } }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { children: "Iniciar sesión" })
     ] }),
-    error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { style: { color: "red" }, children: error })
-  ] });
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { className: "login-form", onSubmit: handleSubmit, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "input-label", children: [
+        "Correo",
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "input",
+          {
+            type: "email",
+            className: "input-field",
+            placeholder: "tu@empresa.com",
+            value: email,
+            onChange: (e) => setEmail(e.target.value),
+            required: true
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { className: "input-label", children: [
+        "Contraseña",
+        /* @__PURE__ */ jsxRuntimeExports.jsx(
+          "input",
+          {
+            type: "password",
+            className: "input-field",
+            placeholder: "••••••••",
+            value: password,
+            onChange: (e) => setPassword(e.target.value),
+            required: true
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { className: "btn primary", type: "submit", children: "Entrar" }),
+      error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { className: "login-error", children: error })
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { className: "login-footer", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("small", { children: [
+      "¿No tienes cuenta? ",
+      /* @__PURE__ */ jsxRuntimeExports.jsx("a", { href: "/registro", children: "Regístrate" })
+    ] }) })
+  ] }) });
 }
 const AREAS$3 = [
   { id: 1, nombre: "Operación" },
@@ -11895,7 +11930,7 @@ function TareaDetalle() {
   const [historial, setHistorial] = reactExports.useState([]);
   const [success, setSuccess] = reactExports.useState(false);
   const usuario = JSON.parse(localStorage.getItem("usuario"));
-  const rolesEliminar = [1, 3, 6];
+  const rolesEliminar = [1, 3, 4, 6];
   const puedeEliminar = usuario && rolesEliminar.includes(usuario.rol_id);
   const puedeEditar = !!usuario;
   const rolesRetroceso = [1, 3, 6];
@@ -12164,7 +12199,7 @@ function TareaDetalle() {
             historial.filter((h) => h.area === area.nombre).length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("li", { style: { color: "#888" }, children: "Sin observaciones" }),
             historial.filter((h) => h.area === area.nombre).map((h) => /* @__PURE__ */ jsxRuntimeExports.jsxs("li", { children: [
               /* @__PURE__ */ jsxRuntimeExports.jsxs("b", { children: [
-                h.fecha,
+                new Date(h.fecha).toLocaleString("es-CO", { timeZone: "America/Bogota" }),
                 " - ",
                 h.usuario,
                 ":"
@@ -12183,7 +12218,7 @@ function TareaDetalle() {
       historial.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { children: "No hay observaciones aún." }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("ul", { children: historial.map((h) => /* @__PURE__ */ jsxRuntimeExports.jsxs("li", { children: [
         /* @__PURE__ */ jsxRuntimeExports.jsxs("b", { children: [
-          h.fecha,
+          new Date(h.fecha).toLocaleString("es-CO", { timeZone: "America/Bogota" }),
           " - ",
           h.usuario,
           " (",
@@ -12351,7 +12386,7 @@ function SeguimientoPublico() {
   const [infoImportante, setInfoImportante] = reactExports.useState("");
   const [cargandoInfoImportante, setCargandoInfoImportante] = reactExports.useState(true);
   const [indiceCarrusel, setIndiceCarrusel] = reactExports.useState(0);
-  const tareasPorVista = 5;
+  const tareasPorVista = 6;
   const intervaloRef = reactExports.useRef(null);
   reactExports.useEffect(() => {
     if (intervaloRef.current) {
@@ -12409,14 +12444,85 @@ function SeguimientoPublico() {
     const interval = setInterval(fetchTareas, 3e4);
     return () => clearInterval(interval);
   }, []);
+  const [usuarios, setUsuarios] = reactExports.useState([]);
+  reactExports.useEffect(() => {
+    api.get("/api/usuarios").then((r2) => {
+      if (Array.isArray(r2.data)) setUsuarios(r2.data);
+    }).catch(() => {
+      setUsuarios([]);
+    });
+  }, []);
+  const normalize = (s) => {
+    if (!s && s !== "") return "";
+    try {
+      return String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    } catch {
+      return String(s).toLowerCase();
+    }
+  };
+  const emailToAreaNombre = reactExports.useMemo(() => {
+    const map = {};
+    usuarios.forEach((u2) => {
+      const email = (u2.email || u2.correo || u2.usuario_email || "").toLowerCase();
+      if (!email) return;
+      const areaFromUser = u2.area || u2.area_nombre || u2.area_actual || (Array.isArray(u2.areas) && u2.areas.length > 0 ? (() => {
+        const id2 = u2.areas[0];
+        const a = AREAS$1.find((x2) => x2.id === id2);
+        return a ? a.nombre : void 0;
+      })() : void 0);
+      if (areaFromUser) map[email] = areaFromUser;
+    });
+    return map;
+  }, [usuarios]);
+  const resolveAreaFromHistEntry = (h) => {
+    var _a, _b;
+    if (!h) return void 0;
+    if (h.area) return h.area;
+    if (h.area_nombre) return h.area_nombre;
+    const possibleEmail = h.usuario_email || h.email || h.correo || "";
+    if (possibleEmail && typeof possibleEmail === "string" && possibleEmail.includes("@")) {
+      const areaFromMap = emailToAreaNombre[possibleEmail.toLowerCase()];
+      if (areaFromMap) return areaFromMap;
+    }
+    if (h.usuario) {
+      const betweenParens = String(h.usuario).match(/\(([^)]+)\)/);
+      if (betweenParens && betweenParens[1]) {
+        return betweenParens[1].trim();
+      }
+      const m2 = String(h.usuario).match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+      if (m2 && m2[1]) {
+        const areaFromMap = emailToAreaNombre[m2[1].toLowerCase()];
+        if (areaFromMap) return areaFromMap;
+      }
+      const nombreNorm = normalize(h.usuario);
+      const found = usuarios.find((u2) => normalize(u2.nombre || u2.usuario_nombre || u2.nombre_completo || "") === nombreNorm);
+      if (found) {
+        const areaFromUser = found.area || found.area_nombre || found.area_actual || Array.isArray(found.areas) && ((_a = AREAS$1.find((a) => a.id === found.areas[0])) == null ? void 0 : _a.nombre);
+        if (areaFromUser) return areaFromUser;
+      }
+    }
+    if (h.usuario_nombre) {
+      const nombreNorm = normalize(h.usuario_nombre);
+      const found = usuarios.find((u2) => normalize(u2.nombre || u2.usuario_nombre || u2.nombre_completo || "") === nombreNorm);
+      if (found) {
+        const areaFromUser = found.area || found.area_nombre || found.area_actual || Array.isArray(found.areas) && ((_b = AREAS$1.find((a) => a.id === found.areas[0])) == null ? void 0 : _b.nombre);
+        if (areaFromUser) return areaFromUser;
+      }
+    }
+    return void 0;
+  };
   const renderBarraAvance = (tarea) => {
-    const areasTarea = tarea.areas_responsables && tarea.areas_responsables.length > 0 ? AREAS$1.filter((a) => tarea.areas_responsables.includes(a.id)) : [];
+    const areasTarea = tarea.areas_responsables && tarea.areas_responsables.length > 0 ? AREAS$1.filter((a) => tarea.areas_responsables.includes(a.id)) : AREAS$1;
     if (areasTarea.length === 0) {
       return /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin áreas" });
     }
     const hist = historiales[tarea.id] || [];
     const estadosPorArea = areasTarea.map((area) => {
-      const obs = hist.filter((h) => h.area === area.nombre);
+      const areaNorm = normalize(area.nombre);
+      const obs = hist.filter((h) => {
+        const resolved = resolveAreaFromHistEntry(h) || "";
+        return normalize(resolved) === areaNorm;
+      });
       if (obs.length === 0) return "Pendiente";
       return obs[obs.length - 1].estado || "Pendiente";
     });
@@ -12497,7 +12603,7 @@ function SeguimientoPublico() {
           return tareasAMostrar.map((t2) => {
             const estadoGlobal = getEstadoGlobal(t2);
             return /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { style: { borderBottom: "1px solid #eee" }, children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString() : "" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "" }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.usuario_nombre || t2.usuario_responsable || t2.creador || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin usuario" }) }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.titulo }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8, maxWidth: 220, whiteSpace: "pre-line", overflowWrap: "break-word" }, children: t2.detalle || t2.descripcion || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin detalle" }) }),
@@ -12505,7 +12611,7 @@ function SeguimientoPublico() {
               /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: renderBarraAvance(t2) }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_entrega || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin fecha" }) }),
               /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { style: { padding: 8 }, children: [
-                t2.fecha_actualizacion ? new Date(t2.fecha_actualizacion).toLocaleString() : "",
+                t2.fecha_actualizacion ? new Date(t2.fecha_actualizacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "",
                 /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
                 /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { fontSize: 11, color: "#888" }, children: t2.area || "" })
               ] })
@@ -32803,7 +32909,7 @@ function HistorialTareas() {
           var _a;
           return /* @__PURE__ */ jsxRuntimeExports.jsxs(React.Fragment, { children: [
             /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { style: { borderBottom: "1px solid #eee" }, children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString() : "" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "" }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.titulo }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.estado }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: ((_a = AREAS.find((a) => a.id === t2.area_actual_id)) == null ? void 0 : _a.nombre) || t2.area_actual_id }),
@@ -32818,7 +32924,7 @@ function HistorialTareas() {
                 (historiales[t2.id] || []).length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("li", { children: "No hay observaciones." }),
                 (historiales[t2.id] || []).map((h) => /* @__PURE__ */ jsxRuntimeExports.jsxs("li", { children: [
                   /* @__PURE__ */ jsxRuntimeExports.jsxs("b", { children: [
-                    h.fecha,
+                    new Date(h.fecha).toLocaleString("es-CO", { timeZone: "America/Bogota" }),
                     " - ",
                     h.usuario,
                     " (",

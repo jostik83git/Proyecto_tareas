@@ -242,7 +242,7 @@ function Home() {
             const estadoGlobal = getEstadoGlobal(t);
             return (
               <tr key={t.id} style={{borderBottom: '1px solid #eee'}}>
-                <td style={{padding: 8}}>{t.fecha_creacion ? new Date(t.fecha_creacion).toLocaleString() : ''}</td>
+                <td style={{padding: 8}}>{t.fecha_creacion ? new Date(t.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : ''}</td>
                 <td style={{padding: 8}}>
                   <Link to={`/tarea/${t.id}`}>{t.titulo}</Link>
                 </td>
@@ -255,7 +255,7 @@ function Home() {
                 <td style={{padding: 8}}>{t.usuario_nombre || <span style={{color:'#888'}}>Sin usuario</span>}</td>
                 <td style={{padding: 8}}>{t.fecha_entrega || <span style={{color:'#888'}}>Sin fecha</span>}</td>
                 <td style={{padding: 8}}>
-                  {t.fecha_actualizacion ? new Date(t.fecha_actualizacion).toLocaleString() : ''}<br />
+                  {t.fecha_actualizacion ? new Date(t.fecha_actualizacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : ''}<br />
                   <span style={{fontSize: 11, color: '#888'}}>{t.area || ''}</span>
                 </td>
               </tr>

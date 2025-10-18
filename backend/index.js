@@ -214,7 +214,8 @@ app.post('/api/tareas', authMiddleware, (req, res) => {
                 2: 1, // Coordinador Operativo -> Operación
                 3: 3, // Director Comercial -> Comercial
                 4: 3, // Coordinador Comercial -> Comercial
-                5: 2  // Auxiliar Comercial/Almacén -> Almacén
+            5: 2, // Auxiliar Comercial/Almacén -> Almacén
+            7: 4  // Contabilidad -> Contabilidad
         };
         const areaActual = rolAreaMap[req.user.rol_id] || 1;
     const now = new Date();
@@ -231,12 +232,13 @@ app.post('/api/tareas', authMiddleware, (req, res) => {
                     areas = Array.isArray(areas_responsables) ? areas_responsables : JSON.parse(areas_responsables || '[]');
                 } catch (e) { areas = []; }
                 if (areas.length > 0) {
-                    const placeholders = areas.map(() => '(?, ?, ?, ?, ?)').join(',');
+                    const placeholders = areas.map(() => '(?, ?, ?, ?, ?, ?)').join(',');
                     const values = [];
                     areas.forEach(areaId => {
-                        values.push(tareaId, areaId, usuario_id, '', 'Pendiente');
+                        // tarea_id, area_id, usuario_id, comentario, estado, fecha
+                        values.push(tareaId, areaId, usuario_id, '', 'Pendiente', fechaLocal);
                     });
-                    db.run('INSERT INTO historial (tarea_id, area_id, usuario_id, comentario, estado) VALUES ' + placeholders, values, (err2) => {
+                    db.run('INSERT INTO historial (tarea_id, area_id, usuario_id, comentario, estado, fecha) VALUES ' + placeholders, values, (err2) => {
                         // No detener por error aquí
                         res.status(201).json({ id: tareaId, titulo, descripcion, completada: 0, fecha_entrega, area_actual_id: areaActual });
                     });
@@ -256,7 +258,8 @@ app.put('/api/tareas/:id', authMiddleware, (req, res) => {
         2: 1, // Coordinador Operativo -> Operación
         3: 3, // Director Comercial -> Comercial
         4: 3, // Coordinador Comercial -> Comercial
-        5: 2  // Auxiliar Comercial/Almacén -> Almacén
+        5: 2, // Auxiliar Comercial/Almacén -> Almacén
+        7: 4  // Contabilidad -> Contabilidad
     };
     const areaActualActualizar = rolAreaMap[req.user.rol_id] || 1;
     // Verificar si el área del usuario está en areas_responsables
@@ -280,9 +283,10 @@ app.put('/api/tareas/:id', authMiddleware, (req, res) => {
             }
             // Registrar en historial usando el usuario autenticado y el área según su rol
             if (req.user && req.user.id) {
+                // incluir fecha explícita para mantener la misma zona horaria
                 db.run(
-                    'INSERT INTO historial (tarea_id, area_id, usuario_id, comentario, estado) VALUES (?, ?, ?, ?, ?)',
-                    [id, areaActualActualizar, req.user.id, comentario || '', estado]
+                    'INSERT INTO historial (tarea_id, area_id, usuario_id, comentario, estado, fecha) VALUES (?, ?, ?, ?, ?, ?)',
+                    [id, areaActualActualizar, req.user.id, comentario || '', estado, fechaLocal]
                 );
             }
             res.json({ message: 'Tarea actualizada', changes: this.changes });
@@ -294,7 +298,7 @@ app.put('/api/tareas/:id', authMiddleware, (req, res) => {
 app.delete('/api/tareas/:id', authMiddleware, (req, res) => {
     const { id } = req.params;
     // Roles autorizados para eliminar tareas
-    const rolesEliminar = [1, 3, 6];
+    const rolesEliminar = [1, 3, 4, 6];
     if (!rolesEliminar.includes(req.user.rol_id)) {
         return res.status(403).json({ error: 'No tienes permiso para eliminar tareas' });
     }

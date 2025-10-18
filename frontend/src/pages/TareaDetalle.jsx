@@ -22,7 +22,7 @@ function TareaDetalle() {
   const usuario = JSON.parse(localStorage.getItem('usuario'));
 
   // Roles autorizados para eliminar
-  const rolesEliminar = [1, 3, 6];
+  const rolesEliminar = [1, 3, 4, 6];
   // Todos los roles pueden editar según tu tabla
   const puedeEliminar = usuario && rolesEliminar.includes(usuario.rol_id);
   const puedeEditar = !!usuario;
@@ -316,7 +316,7 @@ function TareaDetalle() {
                     {historial.filter(h => h.area === area.nombre).length === 0 && <li style={{color: '#888'}}>Sin observaciones</li>}
                     {historial.filter(h => h.area === area.nombre).map(h => (
                       <li key={h.id}>
-                        <b>{h.fecha} - {h.usuario}:</b> {h.estado}<br />
+                        <b>{new Date(h.fecha).toLocaleString('es-CO', { timeZone: 'America/Bogota' })} - {h.usuario}:</b> {h.estado}<br />
                         {h.comentario}
                       </li>
                     ))}
@@ -334,7 +334,7 @@ function TareaDetalle() {
         <ul>
           {historial.map(h => (
             <li key={h.id}>
-              <b>{h.fecha} - {h.usuario} ({h.area}):</b> {h.estado} <br />
+              <b>{new Date(h.fecha).toLocaleString('es-CO', { timeZone: 'America/Bogota' })} - {h.usuario} ({h.area}):</b> {h.estado} <br />
               {h.comentario}
             </li>
           ))}
