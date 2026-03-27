@@ -1,5 +1,5 @@
 const sqlite3 = require('sqlite3').verbose();
-const db = new sqlite3.Database('./backend/database.sqlite');
+const db = new sqlite3.Database('./database.sqlite');
 db.get('SELECT * FROM informacion_importante WHERE id = 1', (err, row) => {
   if (!row) {
     db.run('INSERT INTO informacion_importante (id, mensaje) VALUES (?, ?)', [1, 'cumpleaños en la semana'], (e) => {
@@ -15,4 +15,4 @@ db.get('SELECT * FROM informacion_importante WHERE id = 1', (err, row) => {
     console.log('Registro ya existe');
     process.exit(0);
   }
-}); 
+});

@@ -17,6 +17,29 @@ body {
   padding: 0;
 }
 
+/* --- Global font size increase --- */
+/* Increase base font for better readability across the app. */
+html {
+  /* Base size; components using rem will scale. */
+  font-size: 18px;
+}
+body {
+  /* Ensure form controls and text inherit a larger size */
+  font-size: 1rem;
+}
+
+/* Make sure common controls and table text are readable */
+input, textarea, select, button {
+  font-size: 1rem;
+}
+table, th, td {
+  font-size: 0.95rem;
+}
+h1 { font-size: 2.2rem; }
+h2 { font-size: 1.8rem; }
+h3 { font-size: 1.4rem; }
+
+
 /* Ajuste de fuentes y paddings en móvil */
 @media (max-width: 600px) {
   body {

@@ -11653,9 +11653,57 @@ const AREAS$4 = [
   { id: 4, nombre: "Contabilidad" },
   { id: 5, nombre: "Administración" }
 ];
+const ROLE_AREA_MAP$1 = {
+  1: 1,
+  2: 1,
+  3: 3,
+  4: 3,
+  5: 2,
+  6: 5,
+  7: 4
+};
+const normalizeString$1 = (s) => {
+  if (!s && s !== "") return "";
+  try {
+    return String(s).normalize("NFD").replace(new RegExp("\\p{Diacritic}", "gu"), "").replace(/[^\w\s-]/g, "").toLowerCase().trim().replace(/\s+/g, " ");
+  } catch (e) {
+    return String(s || "").toLowerCase().trim();
+  }
+};
+function levenshtein$1(a, b) {
+  const m2 = a.length;
+  const n2 = b.length;
+  if (m2 === 0) return n2;
+  if (n2 === 0) return m2;
+  const dp = Array.from({ length: m2 + 1 }, () => new Array(n2 + 1).fill(0));
+  for (let i = 0; i <= m2; i++) dp[i][0] = i;
+  for (let j = 0; j <= n2; j++) dp[0][j] = j;
+  for (let i = 1; i <= m2; i++) {
+    for (let j = 1; j <= n2; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m2][n2];
+}
+const similarEnough$1 = (a, b, threshold = 0.8) => {
+  const na = normalizeString$1(a || "");
+  const nb2 = normalizeString$1(b || "");
+  if (!na && !nb2) return true;
+  if (!na || !nb2) return false;
+  if (na.includes(nb2) || nb2.includes(na)) return true;
+  const dist2 = levenshtein$1(na, nb2);
+  const maxLen = Math.max(na.length, nb2.length);
+  if (maxLen === 0) return false;
+  const sim = 1 - dist2 / maxLen;
+  return sim >= threshold;
+};
 function Home() {
   const [tareas, setTareas] = reactExports.useState([]);
+  const [displayTasks, setDisplayTasks] = reactExports.useState([]);
   const [historiales, setHistoriales] = reactExports.useState({});
+  const [notifications, setNotifications] = reactExports.useState({});
+  const [unreadCount, setUnreadCount] = reactExports.useState(0);
   const [usuario, setUsuario] = reactExports.useState(() => JSON.parse(localStorage.getItem("usuario")));
   reactExports.useEffect(() => {
     const handleStorage = () => {
@@ -11664,17 +11712,19 @@ function Home() {
     window.addEventListener("storage", handleStorage);
     return () => window.removeEventListener("storage", handleStorage);
   }, []);
+  const rolesCreador = [1, 2, 3, 4, 6];
   const rolId = usuario && usuario.rol_id ? Number(usuario.rol_id) : null;
+  const puedeCrear = usuario && (rolesCreador.includes(rolId) || usuario.email && String(usuario.email).toLowerCase() === "info@airecomed.com");
   console.log("Usuario:", usuario);
   console.log("rolId:", rolId);
-  const rolesHistorial = [1, 3, 6];
-  const puedeVerHistorial = usuario && rolesHistorial.includes(rolId);
+  const puedeVerHistorial = !!usuario;
   const rolesMensaje = [1, 3, 6];
   const puedeEditarMensaje = usuario && rolesMensaje.includes(rolId);
   const [mensaje, setMensaje] = reactExports.useState("");
   const [editandoMensaje, setEditandoMensaje] = reactExports.useState(false);
   const [cargandoMensaje, setCargandoMensaje] = reactExports.useState(true);
   const [errorMensaje, setErrorMensaje] = reactExports.useState("");
+  const [companyFilter, setCompanyFilter] = reactExports.useState("");
   reactExports.useEffect(() => {
     api.get("/api/informacion").then((res) => setMensaje(res.data.mensaje)).catch(() => setMensaje("")).finally(() => setCargandoMensaje(false));
   }, []);
@@ -11691,16 +11741,82 @@ function Home() {
     }
   };
   reactExports.useEffect(() => {
-    api.get(`/api/tareas/${usuario.id}`).then(async (res) => {
-      setTareas(res.data);
-      const allHistorial = {};
-      for (const t2 of res.data) {
-        const hist = await api.get(`/api/tareas/${t2.id}/historial`).then((r2) => r2.data).catch(() => []);
-        allHistorial[t2.id] = hist;
-      }
-      setHistoriales(allHistorial);
+    localStorage.getItem("token");
+    api.get("/api/tareas/0").then((res) => {
+      setTareas(res.data || []);
     }).catch(() => setTareas([]));
   }, []);
+  reactExports.useEffect(() => {
+    const loadForVisible = async () => {
+      const token = localStorage.getItem("token");
+      const visible = tareas.filter((t2) => {
+        if (!companyFilter) return true;
+        const name = (t2.empresa || t2.titulo || "").toString();
+        return similarEnough$1(name, companyFilter, 0.8);
+      });
+      const newHist = { ...historiales };
+      try {
+        const histPromises = visible.map((t2) => api.get(`/api/tareas/${t2.id}/historial`).then((r2) => ({ id: t2.id, data: r2.data })).catch(() => ({ id: t2.id, data: [] })));
+        const histResults = await Promise.all(histPromises);
+        histResults.forEach((r2) => {
+          newHist[r2.id] = r2.data;
+        });
+        setHistoriales(newHist);
+      } catch (e) {
+      }
+      const newNotifs = {};
+      try {
+        const notifPromises = visible.map((t2) => api.get(`/api/tareas/${t2.id}/notifications`, { headers: { Authorization: `Bearer ${token}` } }).then((r2) => ({ id: t2.id, areas: r2.data.areas || [], users: r2.data.users || [] })).catch(() => ({ id: t2.id, areas: [], users: [] })));
+        const notifResults = await Promise.all(notifPromises);
+        notifResults.forEach((r2) => {
+          newNotifs[r2.id] = { areas: r2.areas, users: r2.users };
+        });
+        setNotifications(newNotifs);
+      } catch (e) {
+      }
+      const areaOfUser = usuario ? ROLE_AREA_MAP$1[usuario.rol_id] || usuario.rol_id : null;
+      const ordered = visible.slice().sort((a, b) => {
+        const aObj = newNotifs[a.id] || { areas: [], users: [] };
+        const bObj = newNotifs[b.id] || { areas: [], users: [] };
+        const aHas = (aObj.areas || []).includes(areaOfUser) || (aObj.users || []).includes(usuario == null ? void 0 : usuario.id) ? 1 : 0;
+        const bHas = (bObj.areas || []).includes(areaOfUser) || (bObj.users || []).includes(usuario == null ? void 0 : usuario.id) ? 1 : 0;
+        return bHas - aHas;
+      });
+      setDisplayTasks(ordered);
+      try {
+        const nc2 = await api.get("/api/notifications", { headers: { Authorization: `Bearer ${token}` } }).then((r2) => r2.data).catch(() => ({ count: 0 }));
+        setUnreadCount(nc2.count || 0);
+      } catch (e) {
+      }
+    };
+    loadForVisible();
+  }, [tareas, companyFilter, usuario]);
+  const companiesMap = {};
+  tareas.forEach((t2) => {
+    const raw = (t2.empresa || t2.titulo || "").toString().trim();
+    const key = normalizeString$1(raw);
+    if (raw && !companiesMap[key]) companiesMap[key] = raw;
+  });
+  const companies = Object.values(companiesMap);
+  reactExports.useEffect(() => {
+    const handler = async (ev) => {
+      try {
+        const token = localStorage.getItem("token");
+        const nc2 = await api.get("/api/notifications", { headers: { Authorization: `Bearer ${token}` } }).then((r2) => r2.data).catch(() => ({ count: 0 }));
+        setUnreadCount(nc2.count || 0);
+        const allNotif = {};
+        const promises = (tareas || []).map((t2) => api.get(`/api/tareas/${t2.id}/notifications`, { headers: { Authorization: `Bearer ${token}` } }).then((r2) => ({ id: t2.id, areas: r2.data.areas || [], users: r2.data.users || [] })).catch(() => ({ id: t2.id, areas: [], users: [] })));
+        const results = await Promise.all(promises);
+        results.forEach((r2) => {
+          allNotif[r2.id] = { areas: r2.areas, users: r2.users };
+        });
+        setNotifications(allNotif);
+      } catch (e) {
+      }
+    };
+    window.addEventListener("notificationsUpdated", handler);
+    return () => window.removeEventListener("notificationsUpdated", handler);
+  }, [tareas]);
   const getEstadoGlobal = (tarea) => {
     const areasTarea = tarea.areas_responsables && tarea.areas_responsables.length > 0 ? AREAS$4.filter((a) => tarea.areas_responsables.includes(a.id)) : AREAS$4;
     const hist = historiales[tarea.id] || [];
@@ -11708,7 +11824,8 @@ function Home() {
     const estadosPorArea = areasTarea.map((area) => {
       const obs = hist.filter((h) => h.area === area.nombre);
       if (obs.length === 0) return null;
-      return obs[obs.length - 1].estado || null;
+      const ultimo = obs[0] || obs[obs.length - 1];
+      return ultimo && ultimo.estado ? ultimo.estado : null;
     });
     if (estadosPorArea.every((e) => e === null || e === "Pendiente")) return { texto: "Pendiente", color: "#888" };
     if (estadosPorArea.every((e) => e === "Finalizada")) return { texto: "Finalizada", color: "#2ecc71" };
@@ -11728,47 +11845,67 @@ function Home() {
     }
     const hist = historiales[tarea.id] || [];
     const estadoPorArea = {};
+    const checkedPorArea = {};
     areasResponsables.forEach((areaId) => {
       const areaObj = AREAS$4.find((a) => a.id === areaId);
       if (!areaObj) return;
-      const obs = hist.filter((h) => h.area === areaObj.nombre);
+      const obs = hist.filter((h) => {
+        if (!h) return false;
+        if (h.area && h.area === areaObj.nombre) return true;
+        if (h.area_nombre && h.area_nombre === areaObj.nombre) return true;
+        if (h.usuario && typeof h.usuario === "string" && h.usuario.includes(areaObj.nombre)) return true;
+        return false;
+      });
       if (obs.length === 0) {
         estadoPorArea[areaId] = "Pendiente";
+        checkedPorArea[areaId] = false;
       } else {
-        estadoPorArea[areaId] = obs[obs.length - 1].estado || "Pendiente";
+        const anyVisto = obs.some((o) => o && o.comentario && /visto/i.test(String(o.comentario)));
+        checkedPorArea[areaId] = !!anyVisto;
+        const ultimo = obs[0] || obs[obs.length - 1];
+        const estadoRaw = ultimo && (ultimo.estado || ultimo.estado_tarea || ultimo.estado_actual) || "";
+        const estadoNorm = String(estadoRaw || "").trim();
+        if (/finaliz/i.test(estadoNorm)) estadoPorArea[areaId] = "Finalizada";
+        else if (/en\s*proceso|proceso|procesando|enproceso/i.test(estadoNorm)) estadoPorArea[areaId] = "En proceso";
+        else estadoPorArea[areaId] = "Pendiente";
       }
     });
     const total = areasResponsables.length > 0 ? areasResponsables.length : 1;
-    const completadas = areasResponsables.filter((areaId) => estadoPorArea[areaId] && estadoPorArea[areaId] !== "Pendiente").length;
+    const completadas = areasResponsables.filter((areaId) => estadoPorArea[areaId] === "Finalizada").length;
     const porcentaje = Math.round(completadas / total * 100);
     const getSegmentColor = (areaId) => {
-      if (!areasResponsables.includes(areaId)) return "#f3f3f3";
       const estado = estadoPorArea[areaId];
       if (estado === "Finalizada") return "#2ecc71";
       if (estado === "En proceso") return "#f39c12";
       return "#e74c3c";
     };
-    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { width: 320 }, children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 2 }, children: AREAS$4.filter((area) => areasResponsables.includes(area.id)).map((area) => /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { flex: 1, textAlign: "center", fontSize: 11 }, children: area.nombre }, area.id)) }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", height: 18, borderRadius: 9, overflow: "hidden", border: "1px solid #ccc" }, children: AREAS$4.filter((area) => areasResponsables.includes(area.id)).map((area) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "div",
-        {
-          style: {
-            flex: 1,
-            background: getSegmentColor(area.id),
-            transition: "background 0.3s",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            color: "#fff",
-            fontWeight: "bold",
-            fontSize: 12
-          },
-          children: estadoPorArea[area.id] && estadoPorArea[area.id] !== "Pendiente" ? "✔" : ""
-        },
-        area.id
-      )) }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { textAlign: "right", fontSize: 12, marginTop: 2 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("b", { children: [
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { width: 440 }, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 6 }, children: AREAS$4.filter((area) => areasResponsables.includes(area.id)).map((area) => /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { flex: 1, textAlign: "center", fontSize: 13, fontWeight: 600 }, children: area.nombre }, area.id)) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", height: 24, borderRadius: 12, overflow: "visible", border: "1px solid #ccc" }, children: AREAS$4.filter((area) => areasResponsables.includes(area.id)).map((area) => {
+        const notifObj = notifications[tarea.id] || { areas: [], users: [] };
+        const hasNotif = (notifObj.areas || []).includes(area.id) || (notifObj.users || []).includes(usuario == null ? void 0 : usuario.id);
+        return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { flex: 1, position: "relative" }, children: [
+          hasNotif && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { position: "absolute", top: -18, left: "50%", transform: "translateX(-50%)", background: "#ff6f00", color: "#fff", borderRadius: 999, padding: "2px 6px", fontSize: 12, fontWeight: 700 }, children: "!" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "div",
+            {
+              style: {
+                height: "100%",
+                background: getSegmentColor(area.id),
+                transition: "background 0.3s",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#fff",
+                fontWeight: "bold",
+                fontSize: 16
+              },
+              children: checkedPorArea[area.id] ? "✔" : ""
+            }
+          )
+        ] }, area.id);
+      }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { textAlign: "right", fontSize: 13, marginTop: 6 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("b", { children: [
         porcentaje,
         "%"
       ] }) })
@@ -11795,41 +11932,70 @@ function Home() {
         /* @__PURE__ */ jsxRuntimeExports.jsx(Link, { to: "/usuarios", style: { marginLeft: 8 }, children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", { children: "Gestión de usuarios" }) })
       ] }),
       puedeVerHistorial && /* @__PURE__ */ jsxRuntimeExports.jsx(Link, { to: "/historial", children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", { children: "Ver historial de tareas" }) }),
-      usuario && /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { style: { color: "#374151", fontWeight: "500", fontSize: 16, padding: "0 10px" }, children: [
+      usuario && /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { display: "inline-flex", alignItems: "center", gap: 8, color: "#374151", fontWeight: "500", fontSize: 16, padding: "0 10px" }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { children: [
         usuario.nombre,
         " (",
         usuario.email,
         ")"
-      ] }),
+      ] }) }),
       /* @__PURE__ */ jsxRuntimeExports.jsx(LogoutButton, {})
     ] }) }),
-    usuario && [1, 2, 3, 4, 6].includes(Number(usuario.rol_id)) && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { margin: "10px 0" }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(Link, { to: "/nueva", children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", { children: "Nueva Tarea" }) }) }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { style: { width: "100%", borderCollapse: "collapse", marginTop: 20 }, children: [
+    puedeCrear && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { margin: "10px 0" }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(Link, { to: "/nueva", children: /* @__PURE__ */ jsxRuntimeExports.jsx("button", { children: "Nueva Tarea" }) }) }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "shared-table", children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", gap: 8, alignItems: "center", margin: "12px 0" }, children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { style: { fontWeight: 600 }, children: "Filtrar por empresa:" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { value: companyFilter, onChange: (e) => setCompanyFilter(e.target.value), children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Todas" }),
+          companies.map((c) => /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: c, children: c }, c))
+        ] }),
+        companyFilter && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => setCompanyFilter(""), children: "Limpiar" })
+      ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Creación" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Empresa" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Estado" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Progreso por área" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Usuario responsable" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Fecha de entrega" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Última actualización" })
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "12%" }, children: "Creación" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "12%" }, children: "Fecha de entrega" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "20%" }, children: "Empresa" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "20%" }, children: "Máquina / Equipo" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "36%" }, children: "Progreso por área" })
       ] }) }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("tbody", { children: [
-        tareas.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 7, children: "No hay tareas registradas." }) }),
-        tareas.map((t2) => {
+        displayTasks.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 5, children: "No hay tareas registradas." }) }),
+        displayTasks.map((t2) => {
           const estadoGlobal = getEstadoGlobal(t2);
           return /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { style: { borderBottom: "1px solid #eee" }, children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "" }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(Link, { to: `/tarea/${t2.id}`, children: t2.titulo }) }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { background: estadoGlobal.color, color: "#fff", padding: "2px 10px", borderRadius: 8 }, children: estadoGlobal.texto }) }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: renderBarraAvance(t2) }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.usuario_nombre || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin usuario" }) }),
-            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_entrega || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin fecha" }) }),
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { style: { padding: 8 }, children: [
-              t2.fecha_actualizacion ? new Date(t2.fecha_actualizacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "",
-              /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { fontSize: 11, color: "#888" }, children: t2.area || "" })
-            ] })
+            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "12%" }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "" }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "12%" }, children: t2.fecha_entrega ? new Date(t2.fecha_entrega).toLocaleDateString("es-CO", { timeZone: "America/Bogota", day: "2-digit", month: "2-digit", year: "numeric" }) : /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin fecha" }) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "20%" }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx(Link, { to: `/tarea/${t2.id}`, style: { fontSize: 15 }, children: t2.titulo }),
+              (() => {
+                try {
+                  const areaOfUser = ROLE_AREA_MAP$1[usuario.rol_id] || usuario.rol_id;
+                  const notifObj = notifications[t2.id] || { areas: [], users: [] };
+                  const has = (notifObj.areas || []).includes(areaOfUser) || (notifObj.users || []).includes(usuario == null ? void 0 : usuario.id);
+                  if (has) return /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { background: "#ff6f00", color: "#fff", borderRadius: 6, padding: "2px 6px", fontSize: 12, fontWeight: 700 }, children: "!" });
+                } catch (e) {
+                }
+                return null;
+              })()
+            ] }) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "20%" }, children: t2.maquina || t2.equipo || t2.maquina_equipo || t2.equipo_maquina || t2.device || t2.maquinaEquipo || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "No aplica" }) }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "36%" }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { alignSelf: "flex-start" }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                "span",
+                {
+                  style: {
+                    background: estadoGlobal.color || "#888",
+                    color: "#fff",
+                    padding: "4px 8px",
+                    borderRadius: 12,
+                    fontWeight: 600,
+                    display: "inline-block"
+                  },
+                  className: "table-badge",
+                  children: estadoGlobal.texto
+                }
+              ) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("div", { title: estadoGlobal.texto, "aria-label": `Estado global: ${estadoGlobal.texto}`, children: renderBarraAvance(t2) })
+            ] }) })
           ] }, t2.id);
         })
       ] })
@@ -11926,7 +12092,14 @@ function TareaDetalle() {
   const [tarea, setTarea] = reactExports.useState(null);
   const [error, setError] = reactExports.useState("");
   const [editando, setEditando] = reactExports.useState(false);
-  const [form, setForm] = reactExports.useState({ titulo: "", descripcion: "", estado: "", area_actual_id: "", observacion: "", fecha_entrega: "" });
+  const [form, setForm] = reactExports.useState({ titulo: "", descripcion: "", estado: "", area_actual_id: "", observacion: "", fecha_entrega: "", maquina_equipo: "" });
+  const [mentionQuery, setMentionQuery] = reactExports.useState("");
+  const [mentionVisible, setMentionVisible] = reactExports.useState(false);
+  const [mentionPos, setMentionPos] = reactExports.useState({ top: 0, left: 8 });
+  const textareaRef = React.useRef(null);
+  const [selectedMentions, setSelectedMentions] = reactExports.useState([]);
+  const [selectedUserMentions, setSelectedUserMentions] = reactExports.useState([]);
+  const [usersList, setUsersList] = reactExports.useState([]);
   const [historial, setHistorial] = reactExports.useState([]);
   const [success, setSuccess] = reactExports.useState(false);
   const usuario = JSON.parse(localStorage.getItem("usuario"));
@@ -11934,14 +12107,38 @@ function TareaDetalle() {
   const puedeEliminar = usuario && rolesEliminar.includes(usuario.rol_id);
   const puedeEditar = !!usuario;
   const rolesRetroceso = [1, 3, 6];
-  const puedeRetroceder = usuario && rolesRetroceso.includes(usuario.rol_id);
+  const puedeRetroceder = usuario && (rolesRetroceso.includes(usuario.rol_id) || usuario.email && String(usuario.email).toLowerCase() === "coordinador.operativo@airecomed.com");
   reactExports.useEffect(() => {
     api.get(`/api/tareas/0`).then((res) => {
       const t2 = res.data.find((t22) => t22.id === Number(id2));
       setTarea(t2);
-      if (t2) setForm({ titulo: t2.titulo, descripcion: t2.descripcion || "", estado: t2.estado, area_actual_id: t2.area_actual_id || "", observacion: "", fecha_entrega: t2.fecha_entrega || "" });
+      if (t2) setForm({ titulo: t2.titulo, descripcion: t2.descripcion || "", estado: t2.estado, area_actual_id: t2.area_actual_id || "", observacion: "", fecha_entrega: t2.fecha_entrega || "", maquina_equipo: t2.maquina_equipo || t2.maquina || "" });
     }).catch(() => setError("Error al cargar la tarea"));
     api.get(`/api/tareas/${id2}/historial`).then((res) => setHistorial(res.data)).catch(() => setHistorial([]));
+    try {
+      const token2 = localStorage.getItem("token");
+      if (token2) {
+        api.get("/api/usuarios", { headers: { Authorization: `Bearer ${token2}` } }).then((r2) => setUsersList(Array.isArray(r2.data) ? r2.data : [])).catch(() => setUsersList([]));
+      }
+    } catch (e) {
+      setUsersList([]);
+    }
+    const usuarioLocal = JSON.parse(localStorage.getItem("usuario"));
+    const token = localStorage.getItem("token");
+    if (usuarioLocal && token) {
+      api.post(`/api/tareas/${id2}/visto`, {}, { headers: { Authorization: `Bearer ${token}` } }).then(() => {
+        api.get(`/api/tareas/${id2}/historial`).then((res) => setHistorial(res.data)).catch(() => {
+        });
+        api.get("/api/notifications").then((r2) => {
+          try {
+            window.dispatchEvent(new CustomEvent("notificationsUpdated", { detail: { count: r2.data.count || 0 } }));
+          } catch (e) {
+          }
+        }).catch(() => {
+        });
+      }).catch(() => {
+      });
+    }
   }, [id2]);
   const handleDelete = async () => {
     var _a, _b;
@@ -11955,77 +12152,302 @@ function TareaDetalle() {
       setError(((_b = (_a = err.response) == null ? void 0 : _a.data) == null ? void 0 : _b.error) || "Error al eliminar la tarea");
     }
   };
+  const handleArchive = async () => {
+    var _a, _b, _c;
+    if (!window.confirm("¿Deseas archivar esta tarea? (Se ocultará de los listados)")) return;
+    try {
+      const token = localStorage.getItem("token");
+      await api.put(`/api/tareas/${id2}/archive`, {}, { headers: { Authorization: `Bearer ${token}` } });
+      navigate("/");
+      window.location.reload();
+    } catch (err) {
+      console.error("Archive error", err);
+      if (!err.response) {
+        setError("Error de red al intentar archivar (sin respuesta del servidor)");
+      } else if (err.response.status === 401) {
+        setError("No autorizado. Por favor inicia sesión o renueva tu sesión.");
+      } else if (err.response.status === 404) {
+        setError("Ruta de archivado no encontrada en el servidor (reinicia el backend).");
+      } else {
+        setError(((_b = (_a = err.response) == null ? void 0 : _a.data) == null ? void 0 : _b.error) || `Error al archivar la tarea (status ${(_c = err.response) == null ? void 0 : _c.status})`);
+      }
+    }
+  };
+  const handleEdit = async (e) => {
+    var _a, _b;
+    e.preventDefault();
+    setError("");
+    setSuccess(false);
+    if (!form.observacion || String(form.observacion).trim().length < 5) {
+      setError("La observación debe tener al menos 5 caracteres antes de guardar");
+      return;
+    }
+    try {
+      let mentions = Array.isArray(selectedMentions) && selectedMentions.length > 0 ? selectedMentions : [];
+      let mentions_users = Array.isArray(selectedUserMentions) && selectedUserMentions.length > 0 ? selectedUserMentions : [];
+      if (!mentions || mentions.length === 0) {
+        const obsNorm = normalize(form.observacion || "");
+        mentions = AREAS$3.filter((a) => obsNorm.includes("@" + normalize(a.nombre || ""))).map((a) => a.id);
+      }
+      if (!mentions_users || mentions_users.length === 0) {
+        const text = (form.observacion || "").toLowerCase();
+        usersList.forEach((u2) => {
+          try {
+            if (u2 && u2.nombre && text.includes("@" + String(u2.nombre).toLowerCase())) mentions_users.push(u2.id);
+          } catch (e2) {
+          }
+        });
+      }
+      console.log("DEBUG: mentions_areas detectadas ->", mentions);
+      const payload = {
+        titulo: form.titulo,
+        descripcion: form.descripcion,
+        estado: form.estado,
+        fecha_entrega: form.fecha_entrega,
+        maquina_equipo: form.maquina_equipo,
+        area_id: tarea.area_actual_id,
+        comentario: form.observacion,
+        mentions_areas: mentions,
+        mentions_users
+      };
+      console.log("DEBUG: PUT /api/tareas payload ->", payload);
+      await api.put(
+        `/api/tareas/${id2}`,
+        {
+          ...payload
+        },
+        {
+          headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
+        }
+      );
+      setEditando(false);
+      setSuccess(true);
+      setMentionVisible(false);
+      setMentionQuery("");
+      try {
+        const token = localStorage.getItem("token");
+        const nc2 = await api.get("/api/notifications", { headers: { Authorization: `Bearer ${token}` } }).then((r2) => r2.data).catch(() => ({ count: 0 }));
+        window.dispatchEvent(new CustomEvent("notificationsUpdated", { detail: { count: nc2.count || 0 } }));
+      } catch (e2) {
+      }
+      const res = await api.get(`/api/tareas/0`);
+      const t2 = res.data.find((t22) => t22.id === Number(id2));
+      setTarea(t2);
+      setForm((f2) => ({ ...f2, observacion: "" }));
+      setSelectedMentions([]);
+      setSelectedUserMentions([]);
+      const hist = await api.get(`/api/tareas/${id2}/historial`);
+      setHistorial(hist.data);
+    } catch (err) {
+      setError(((_b = (_a = err.response) == null ? void 0 : _a.data) == null ? void 0 : _b.error) || "Error al actualizar la tarea");
+    }
+  };
+  const handleObservacionChange = (e) => {
+    const v2 = e.target.value;
+    setForm((f2) => ({ ...f2, observacion: v2 }));
+    const ta2 = textareaRef.current;
+    const selEnd = ta2 ? ta2.selectionEnd : v2.length;
+    const beforeCaret = v2.substring(0, selEnd);
+    const match = beforeCaret.match(/@([^\s@]*)$/);
+    if (match) {
+      const q2 = match[1] || "";
+      setMentionQuery(normalize(q2));
+      setMentionVisible(true);
+      try {
+        if (ta2) {
+          const taRect = ta2.getBoundingClientRect();
+          const sel = selEnd;
+          const div = document.createElement("div");
+          const taStyle = getComputedStyle(ta2);
+          div.style.whiteSpace = "pre-wrap";
+          div.style.wordWrap = "break-word";
+          div.style.position = "absolute";
+          div.style.visibility = "hidden";
+          div.style.boxSizing = taStyle.boxSizing;
+          div.style.width = taRect.width + "px";
+          div.style.fontFamily = taStyle.fontFamily;
+          div.style.fontSize = taStyle.fontSize;
+          div.style.fontWeight = taStyle.fontWeight;
+          div.style.lineHeight = taStyle.lineHeight;
+          div.style.padding = taStyle.padding || "0px";
+          div.style.margin = "0px";
+          div.style.border = "0";
+          div.style.letterSpacing = taStyle.letterSpacing;
+          div.style.left = taRect.left + window.scrollX + "px";
+          div.style.top = taRect.top + window.scrollY + "px";
+          const textBefore = beforeCaret;
+          div.textContent = textBefore;
+          const span = document.createElement("span");
+          span.textContent = "​";
+          div.appendChild(span);
+          document.body.appendChild(div);
+          const spanRect = span.getBoundingClientRect();
+          let left = Math.max(8, spanRect.left);
+          let top = spanRect.top + (parseFloat(taStyle.lineHeight) || parseFloat(taStyle.fontSize) || 14) + 6;
+          const maxLeft = Math.max(8, window.innerWidth - 220);
+          left = Math.min(left, maxLeft);
+          const maxTop = Math.max(8, window.innerHeight - 160);
+          top = Math.min(top, maxTop);
+          setMentionPos({ left, top });
+          document.body.removeChild(div);
+        }
+      } catch (e2) {
+      }
+    } else {
+      setMentionVisible(false);
+      setMentionQuery("");
+    }
+  };
+  const insertMention = (area) => {
+    const v2 = form.observacion || "";
+    const newVal = v2.replace(/@([\p{L}0-9 _-]*)$/u, "@" + area.nombre + " ");
+    setForm((f2) => ({ ...f2, observacion: newVal }));
+    setMentionVisible(false);
+    setMentionQuery("");
+    setSelectedMentions((prev) => Array.from(/* @__PURE__ */ new Set([...prev || [], area.id])));
+  };
+  const insertUserMention = (user) => {
+    const v2 = form.observacion || "";
+    const newVal = v2.replace(/@([\p{L}0-9 _-]*)$/u, "@" + user.nombre + " ");
+    setForm((f2) => ({ ...f2, observacion: newVal }));
+    setMentionVisible(false);
+    setMentionQuery("");
+    setSelectedUserMentions((prev) => Array.from(/* @__PURE__ */ new Set([...prev || [], user.id])));
+  };
   if (!tarea) return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { children: "Cargando..." });
   const areasTarea = tarea.areas_responsables && tarea.areas_responsables.length > 0 ? AREAS$3.filter((a) => tarea.areas_responsables.includes(a.id)) : AREAS$3;
   const areaActual = areasTarea.find((a) => a.id === tarea.area_actual_id);
   const idxAreaActual = areasTarea.findIndex((a) => a.id === tarea.area_actual_id);
-  const puedeActualizar = usuario && areaActual && usuario.rol_id === areaActual.id;
-  const siguienteArea = areasTarea[idxAreaActual + 1];
-  const getSegmentColor = (idx) => {
-    if (idx < idxAreaActual) return "#2ecc71";
-    if (idx > idxAreaActual) return "#eee";
-    if (tarea.estado === "Pendiente") return "#e74c3c";
-    if (tarea.estado === "En proceso") return "#f39c12";
-    if (tarea.estado === "Finalizada") return "#2ecc71";
-    return "#e74c3c";
+  usuario && areaActual && usuario.rol_id === areaActual.id;
+  areasTarea[idxAreaActual + 1];
+  const normalize = (s) => {
+    if (!s && s !== "") return "";
+    try {
+      return String(s).normalize("NFD").replace(/[ -\u036f]/g, "").toLowerCase();
+    } catch {
+      return String(s).toLowerCase();
+    }
   };
-  const getEstadoGlobal = () => {
+  const resolveAreaFromHistEntry = (h) => {
+    if (!h) return void 0;
+    if (h.area) return h.area;
+    if (h.area_nombre) return h.area_nombre;
+    if (h.usuario) {
+      const betweenParens = String(h.usuario).match(/\(([^)]+)\)/);
+      if (betweenParens && betweenParens[1]) return betweenParens[1].trim();
+      const m2 = String(h.usuario).match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+      if (m2 && m2[1]) return void 0;
+    }
+    return void 0;
+  };
+  const renderBarraAvance = (tareaLocal) => {
+    const areas = tareaLocal.areas_responsables && tareaLocal.areas_responsables.length > 0 ? AREAS$3.filter((a) => tareaLocal.areas_responsables.includes(a.id)) : AREAS$3;
+    if (areas.length === 0) return /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin áreas" });
     const hist = historial || [];
-    if (areasTarea.length === 0) return { texto: "Sin áreas", color: "#888" };
-    const estadosPorArea = areasTarea.map((area) => {
-      const obs = hist.filter((h) => h.area === area.nombre);
-      if (obs.length === 0) return null;
-      return obs[obs.length - 1].estado || null;
+    const estadosPorArea = [];
+    const checkedPorArea = [];
+    areas.forEach((area) => {
+      const areaNorm = normalize(area.nombre);
+      const obs = hist.filter((h) => {
+        const resolved = resolveAreaFromHistEntry(h) || "";
+        return normalize(resolved) === areaNorm;
+      });
+      if (obs.length === 0) {
+        estadosPorArea.push("Pendiente");
+        checkedPorArea.push(false);
+      } else {
+        const anyVisto = obs.some((o) => o && o.comentario && /visto/i.test(String(o.comentario)));
+        checkedPorArea.push(!!anyVisto);
+        const ultimo = obs[0] || obs[obs.length - 1];
+        const estadoRaw = ultimo && (ultimo.estado || ultimo.estado_tarea || ultimo.estado_actual) || "";
+        const estadoNorm = String(estadoRaw || "").trim();
+        if (/finaliz/i.test(estadoNorm)) estadosPorArea.push("Finalizada");
+        else if (/en\s*proceso|proceso|procesando|enproceso/i.test(estadoNorm)) estadosPorArea.push("En proceso");
+        else estadosPorArea.push("Pendiente");
+      }
     });
-    if (estadosPorArea.every((e) => e === null)) return { texto: "Pendiente", color: "#888" };
-    const estadosNoNull = estadosPorArea.filter((e) => e !== null);
-    if (estadosNoNull.every((e) => e === "Finalizada")) return { texto: "Finalizado", color: "#2ecc71" };
-    if (estadosNoNull.some((e) => e === "Pendiente" || e === "En proceso")) return { texto: "En proceso", color: "#f39c12" };
-    return { texto: "Pendiente", color: "#888" };
+    const getSegmentColor = (estado) => {
+      if (!estado) return "#eee";
+      if (estado === "Finalizada") return "#2ecc71";
+      if (estado === "En proceso") return "#f39c12";
+      return "#e74c3c";
+    };
+    const porcentaje = Math.round(estadosPorArea.filter((e) => e === "Finalizada").length / areas.length * 100);
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { width: 320 }, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 2 }, children: areas.map((area) => /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { flex: 1, textAlign: "center", fontSize: 11 }, children: area.nombre }, area.id)) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", height: 18, borderRadius: 9, overflow: "visible", border: "1px solid #ccc" }, children: estadosPorArea.map((estado, idx) => /* @__PURE__ */ jsxRuntimeExports.jsxs(
+        "div",
+        {
+          style: {
+            flex: 1,
+            background: getSegmentColor(estado),
+            transition: "background 0.3s",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: "#fff",
+            fontWeight: "bold",
+            fontSize: 18
+          },
+          children: [
+            checkedPorArea[idx] ? "✔" : "",
+            (() => {
+              historial && historial.notifications ? historial.notifications : [];
+              return null;
+            })()
+          ]
+        },
+        areas[idx].id
+      )) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { textAlign: "right", fontSize: 12, marginTop: 2 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("b", { children: [
+        porcentaje,
+        "%"
+      ] }) })
+    ] });
+  };
+  const getEstadoGlobal = (tareaLocal) => {
+    const areas = tareaLocal.areas_responsables && tareaLocal.areas_responsables.length > 0 ? AREAS$3.filter((a) => tareaLocal.areas_responsables.includes(a.id)) : AREAS$3;
+    const hist = historial || [];
+    if (areas.length === 0) return { texto: "Sin áreas", color: "#888" };
+    const estados = areas.map((area) => {
+      const areaNorm = normalize(area.nombre);
+      const obs = hist.filter((h) => normalize(resolveAreaFromHistEntry(h) || "") === areaNorm);
+      if (obs.length === 0) return "Pendiente";
+      const ultimo = obs[0] || obs[obs.length - 1];
+      const estadoRaw = ultimo && (ultimo.estado || ultimo.estado_tarea || ultimo.estado_actual) || "Pendiente";
+      const estadoNorm = String(estadoRaw).trim();
+      if (/finaliz/i.test(estadoNorm)) return "Finalizada";
+      if (/en\s*proceso|proceso|procesando|enproceso/i.test(estadoNorm)) return "En proceso";
+      if (/pendiente|pend/i.test(estadoNorm)) return "Pendiente";
+      return estadoNorm || "Pendiente";
+    });
+    if (estados.every((e) => e === null || e === "Pendiente")) return { texto: "Pendiente", color: "#888" };
+    if (estados.every((e) => e === "Finalizada")) return { texto: "Finalizada", color: "#2ecc71" };
+    return { texto: "En proceso", color: "#f39c12" };
   };
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
     /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { children: "Detalle de Tarea" }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { marginBottom: 10 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { style: { background: getEstadoGlobal().color, color: "#fff", padding: "2px 10px", borderRadius: 8 }, children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { marginBottom: 10 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { style: { background: getEstadoGlobal(tarea).color, color: "#fff", padding: "2px 10px", borderRadius: 8 }, children: [
       "Estado global: ",
-      getEstadoGlobal().texto
+      getEstadoGlobal(tarea).texto
     ] }) }),
     success ? /* @__PURE__ */ jsxRuntimeExports.jsx("p", { style: { color: "green" }, children: "Tarea actualizada correctamente." }) : error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { style: { color: "red" }, children: error }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => {
-      navigate("/");
-      window.location.reload();
-    }, children: "Regresar" }),
-    editando ? /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: async (e) => {
-      var _a, _b;
-      e.preventDefault();
-      setError("");
-      setSuccess(false);
-      try {
-        await api.put(
-          `/api/tareas/${id2}`,
-          {
-            titulo: form.titulo,
-            descripcion: form.descripcion,
-            estado: form.estado,
-            fecha_entrega: form.fecha_entrega,
-            area_id: tarea.area_actual_id,
-            comentario: form.observacion
-          },
-          {
-            headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
+    /* @__PURE__ */ jsxRuntimeExports.jsx(
+      "button",
+      {
+        onClick: () => {
+          if (editando && (!form.observacion || String(form.observacion).trim().length < 5)) {
+            setError("La observación debe tener al menos 5 caracteres antes de salir");
+            return;
           }
-        );
-        setEditando(false);
-        setSuccess(true);
-        const res = await api.get(`/api/tareas/0`);
-        const t2 = res.data.find((t22) => t22.id === Number(id2));
-        setTarea(t2);
-        setForm((f2) => ({ ...f2, observacion: "" }));
-        const hist = await api.get(`/api/tareas/${id2}/historial`);
-        setHistorial(hist.data);
-      } catch (err) {
-        setError(((_b = (_a = err.response) == null ? void 0 : _a.data) == null ? void 0 : _b.error) || "Error al actualizar la tarea");
+          navigate("/");
+          window.location.reload();
+        },
+        disabled: editando && (!form.observacion || String(form.observacion).trim().length < 5),
+        children: "Regresar"
       }
-    }, style: { marginTop: 20, border: "1px solid #ccc", padding: 12, borderRadius: 8 }, children: [
+    ),
+    editando ? /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: handleEdit, style: { marginTop: 20, border: "1px solid #ccc", padding: 12, borderRadius: 8 }, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Título:" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
@@ -12033,9 +12455,9 @@ function TareaDetalle() {
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Descripción:" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Máquina / Equipo (opcional):" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("textarea", { value: form.descripcion, onChange: (e) => setForm({ ...form, descripcion: e.target.value }) })
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "text", value: form.maquina_equipo || "", onChange: (e) => setForm({ ...form, maquina_equipo: e.target.value }) })
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
@@ -12061,13 +12483,50 @@ function TareaDetalle() {
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Observación:" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Descripción:" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("textarea", { value: form.observacion, onChange: (e) => setForm({ ...form, observacion: e.target.value }) })
+        /* @__PURE__ */ jsxRuntimeExports.jsx("textarea", { value: form.descripcion, onChange: (e) => setForm({ ...form, descripcion: e.target.value }), style: { width: "100%", minHeight: 100 } })
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "submit", children: "Guardar" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", onClick: () => setEditando(false), children: "Cancelar" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Observación:" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { position: "relative" }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("textarea", { ref: textareaRef, value: form.observacion, onChange: handleObservacionChange, onKeyUp: handleObservacionChange, onClick: handleObservacionChange, style: { width: "100%", minHeight: 140 } }),
+          mentionVisible && /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { position: "fixed", left: mentionPos.left, top: mentionPos.top, background: "#fff", border: "1px solid #ddd", borderRadius: 6, boxShadow: "0 2px 8px rgba(0,0,0,0.08)", zIndex: 1e4, minWidth: 200, maxWidth: 320 }, children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { padding: 6, borderBottom: "1px solid #eee", fontSize: 13, color: "#444" }, children: [
+              "Buscar: ",
+              /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: mentionQuery })
+            ] }),
+            /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { maxHeight: 200, overflow: "auto" }, children: (() => {
+              const areaMatches = AREAS$3.filter((a) => normalize(a.nombre).includes(normalize(mentionQuery || ""))).map((a) => ({ type: "area", item: a }));
+              const userMatches = (usersList || []).filter((u2) => String(u2.nombre || "").toLowerCase().includes(String(mentionQuery || "").toLowerCase())).map((u2) => ({ type: "user", item: u2 }));
+              const merged = [...areaMatches, ...userMatches];
+              if (!merged || merged.length === 0) {
+                return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { padding: 8, color: "#666" }, children: "No hay coincidencias" });
+              }
+              return merged.map((m2) => m2.type === "area" ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { padding: 8, cursor: "pointer" }, onClick: () => insertMention(m2.item), children: m2.item.nombre }, `area-${m2.item.id}`) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { padding: 8, cursor: "pointer" }, onClick: () => insertUserMention(m2.item), children: [
+                m2.item.nombre,
+                " ",
+                /* @__PURE__ */ jsxRuntimeExports.jsxs("span", { style: { color: "#888", fontSize: 12 }, children: [
+                  "(",
+                  m2.item.email,
+                  ")"
+                ] })
+              ] }, `user-${m2.item.id}`));
+            })() })
+          ] })
+        ] })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "submit", disabled: !form.observacion || String(form.observacion).trim().length < 5, children: "Guardar" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "button", onClick: () => {
+        if (!form.observacion || String(form.observacion).trim().length < 5) {
+          setError("La observación debe tener al menos 5 caracteres antes de cancelar");
+          return;
+        }
+        setEditando(false);
+      }, disabled: !form.observacion || String(form.observacion).trim().length < 5, children: "Cancelar" }),
       error && /* @__PURE__ */ jsxRuntimeExports.jsx("p", { style: { color: "red" }, children: error })
     ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { children: [
       /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { children: [
@@ -12091,111 +12550,33 @@ function TareaDetalle() {
         tarea.fecha_entrega || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin fecha" })
       ] }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Máquina / Equipo:" }),
+        " ",
+        tarea.maquina_equipo || tarea.maquina || tarea.equipo || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "No aplica" })
+      ] }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("p", { children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Área actual:" }),
         " ",
         areaActual ? areaActual.nombre : tarea.area_actual_id
       ] }),
       puedeEditar && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => setEditando(true), children: "Editar" }),
-      puedeEliminar && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: handleDelete, style: { marginLeft: 10, color: "red" }, children: "Eliminar" })
-    ] }),
-    puedeActualizar && /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: async (e) => {
-      var _a, _b;
-      e.preventDefault();
-      setError("");
-      setSuccess(false);
-      try {
-        await api.put(
-          `/api/tareas/${id2}`,
-          {
-            titulo: form.titulo,
-            descripcion: form.descripcion,
-            estado: form.estado,
-            fecha_entrega: form.fecha_entrega,
-            area_id: tarea.area_actual_id,
-            comentario: form.observacion
-          },
-          {
-            headers: { Authorization: `Bearer ${localStorage.getItem("token")}` }
-          }
-        );
-        setEditando(false);
-        setSuccess(true);
-        const res = await api.get(`/api/tareas/0`);
-        const t2 = res.data.find((t22) => t22.id === Number(id2));
-        setTarea(t2);
-        setForm((f2) => ({ ...f2, observacion: "" }));
-        const hist = await api.get(`/api/tareas/${id2}/historial`);
-        setHistorial(hist.data);
-      } catch (err) {
-        setError(((_b = (_a = err.response) == null ? void 0 : _a.data) == null ? void 0 : _b.error) || "Error al actualizar la tarea");
-      }
-    }, style: { marginTop: 20, border: "1px solid #ccc", padding: 12, borderRadius: 8 }, children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Cambiar estado y agregar observación:" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
-        "Estado:",
-        /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-        /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { value: form.estado, onChange: (e) => setForm({ ...form, estado: e.target.value }), children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "Pendiente", disabled: !puedeRetroceder && (form.estado === "En proceso" || form.estado === "Finalizada"), children: "Pendiente" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "En proceso", disabled: !puedeRetroceder && form.estado === "Finalizada", children: "En proceso" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "Finalizada", children: "Finalizada" })
-        ] })
-      ] }),
-      siguienteArea && /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { type: "button", style: { marginLeft: 10 }, onClick: () => setForm((f2) => ({ ...f2, area_actual_id: siguienteArea.id })), children: [
-        "Avanzar a ",
-        siguienteArea.nombre
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("label", { children: [
-        "Observación:",
-        /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-        /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "textarea",
-          {
-            placeholder: "Observación",
-            value: form.observacion,
-            onChange: (e) => setForm({ ...form, observacion: e.target.value }),
-            style: { width: "100%", marginTop: 8 }
-          }
-        )
-      ] }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { type: "submit", children: "Guardar cambios" })
+      puedeEliminar && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: handleDelete, style: { marginLeft: 10, color: "red" }, children: "Eliminar" }),
+      getEstadoGlobal(tarea).texto === "Finalizada" && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: handleArchive, style: { marginLeft: 10, background: "#2ecc71", color: "#fff" }, children: "Archivar" })
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { marginTop: 30 }, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { children: "Progreso de la tarea" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { width: 320 }, children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 2 }, children: areasTarea.map((area) => /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { flex: 1, textAlign: "center", fontSize: 11 }, children: area.nombre }, area.id)) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", height: 18, borderRadius: 9, overflow: "hidden", border: "1px solid #ccc" }, children: areasTarea.map((area, idx) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-          "div",
-          {
-            style: {
-              flex: 1,
-              background: getSegmentColor(idx),
-              transition: "background 0.3s",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              color: "#fff",
-              fontWeight: "bold",
-              fontSize: 12
-            },
-            children: idx < idxAreaActual ? "✔" : ""
-          },
-          area.id
-        )) })
-      ] })
+      renderBarraAvance(tarea)
     ] }),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { marginTop: 30 }, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { children: "Avance por área y observaciones" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { style: { width: "100%", borderCollapse: "collapse", marginBottom: 20 }, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "shared-table", style: { marginBottom: 20 }, children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Área" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Observaciones" })
+          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "20%" }, children: "Área" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", children: "Observaciones" })
         ] }) }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("tbody", { children: areasTarea.map((area) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: area.nombre }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("ul", { style: { margin: 0, paddingLeft: 16 }, children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("tbody", { children: areasTarea.map((area, idx) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { style: idx === 0 ? {} : { borderTop: "1px solid #e5e7eb" }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "20%" }, children: area.nombre }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("ul", { style: { margin: 0, paddingLeft: 16 }, children: [
             historial.filter((h) => h.area === area.nombre).length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("li", { style: { color: "#888" }, children: "Sin observaciones" }),
             historial.filter((h) => h.area === area.nombre).map((h) => /* @__PURE__ */ jsxRuntimeExports.jsxs("li", { children: [
               /* @__PURE__ */ jsxRuntimeExports.jsxs("b", { children: [
@@ -12244,6 +12625,7 @@ const AREAS$2 = [
 function NuevaTarea() {
   const [titulo, setTitulo] = reactExports.useState("");
   const [descripcion, setDescripcion] = reactExports.useState("");
+  const [maquinaEquipo, setMaquinaEquipo] = reactExports.useState("");
   const [areasSeleccionadas, setAreasSeleccionadas] = reactExports.useState([]);
   const [error, setError] = reactExports.useState("");
   const [fechaEntrega, setFechaEntrega] = reactExports.useState("");
@@ -12266,6 +12648,7 @@ function NuevaTarea() {
       await api.post("/api/tareas", {
         titulo,
         descripcion,
+        maquina_equipo: maquinaEquipo,
         usuario_id: usuario.id,
         estado: "Pendiente",
         areas_responsables: areasSeleccionadas,
@@ -12291,6 +12674,7 @@ function NuevaTarea() {
     /* @__PURE__ */ jsxRuntimeExports.jsxs("form", { onSubmit: handleSubmit, style: { display: "flex", flexDirection: "column", gap: 18 }, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "text", placeholder: "Título", value: titulo, onChange: (e) => setTitulo(e.target.value), style: { padding: 12, borderRadius: 8, border: "1px solid #b3c6e0", fontSize: 16, outline: "none" } }),
       /* @__PURE__ */ jsxRuntimeExports.jsx("textarea", { placeholder: "Descripción", value: descripcion, onChange: (e) => setDescripcion(e.target.value), style: { padding: 12, borderRadius: 8, border: "1px solid #b3c6e0", fontSize: 16, outline: "none", minHeight: 60 } }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "text", placeholder: "Máquina / Equipo (opcional)", value: maquinaEquipo, onChange: (e) => setMaquinaEquipo(e.target.value), style: { padding: 12, borderRadius: 8, border: "1px solid #b3c6e0", fontSize: 16, outline: "none" } }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { marginBottom: 8 }, children: [
         /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Áreas responsables:" }),
         /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
@@ -12375,12 +12759,22 @@ const AREAS$1 = [
   { id: 4, nombre: "Contabilidad" },
   { id: 5, nombre: "Administración" }
 ];
+const ROLE_AREA_MAP = {
+  1: 1,
+  2: 1,
+  3: 3,
+  4: 3,
+  5: 2,
+  6: 5,
+  7: 4
+};
 function SeguimientoPublico() {
   const [tareas, setTareas] = reactExports.useState([]);
   reactExports.useEffect(() => {
     setIndiceCarrusel(0);
   }, [tareas.length, JSON.stringify(tareas.map((t2) => t2 && t2.id).sort())]);
   const [historiales, setHistoriales] = reactExports.useState({});
+  const [notifications, setNotifications] = reactExports.useState({});
   const [mensaje, setMensaje] = reactExports.useState("");
   const [cargandoMensaje, setCargandoMensaje] = reactExports.useState(true);
   const [infoImportante, setInfoImportante] = reactExports.useState("");
@@ -12429,6 +12823,7 @@ function SeguimientoPublico() {
     api.get("/api/informacion").then((res) => setMensaje(res.data.mensaje)).catch(() => setMensaje("")).finally(() => setCargandoMensaje(false));
     api.get("/api/informacion-importante").then((res) => setInfoImportante(res.data.mensaje)).catch(() => setInfoImportante("")).finally(() => setCargandoInfoImportante(false));
   }, []);
+  const usuario = JSON.parse(localStorage.getItem("usuario"));
   reactExports.useEffect(() => {
     const fetchTareas = async () => {
       const res = await api.get("/api/tareas/0").catch(() => ({ data: [] }));
@@ -12439,11 +12834,39 @@ function SeguimientoPublico() {
         allHistorial[t2.id] = hist;
       }
       setHistoriales(allHistorial);
+      try {
+        const token = localStorage.getItem("token");
+        const allNotif = {};
+        const promises = (Array.isArray(res.data) ? res.data : []).map((t2) => api.get(`/api/tareas/${t2.id}/notifications`, { headers: { Authorization: `Bearer ${token}` } }).then((r2) => ({ id: t2.id, areas: r2.data.areas || [], users: r2.data.users || [] })).catch(() => ({ id: t2.id, areas: [], users: [] })));
+        const results = await Promise.all(promises);
+        results.forEach((r2) => {
+          allNotif[r2.id] = { areas: r2.areas, users: r2.users };
+        });
+        setNotifications(allNotif);
+      } catch (e) {
+      }
     };
     fetchTareas();
-    const interval = setInterval(fetchTareas, 3e4);
+    const interval = setInterval(fetchTareas, 6e4);
     return () => clearInterval(interval);
   }, []);
+  reactExports.useEffect(() => {
+    const handler = async () => {
+      try {
+        const allNotif = {};
+        const token = localStorage.getItem("token");
+        const promises = (tareas || []).map((t2) => api.get(`/api/tareas/${t2.id}/notifications`, { headers: { Authorization: `Bearer ${token}` } }).then((r2) => ({ id: t2.id, areas: r2.data.areas || [], users: r2.data.users || [] })).catch(() => ({ id: t2.id, areas: [], users: [] })));
+        const results = await Promise.all(promises);
+        results.forEach((r2) => {
+          allNotif[r2.id] = { areas: r2.areas, users: r2.users };
+        });
+        setNotifications(allNotif);
+      } catch (e) {
+      }
+    };
+    window.addEventListener("notificationsUpdated", handler);
+    return () => window.removeEventListener("notificationsUpdated", handler);
+  }, [tareas]);
   const [usuarios, setUsuarios] = reactExports.useState([]);
   reactExports.useEffect(() => {
     api.get("/api/usuarios").then((r2) => {
@@ -12517,43 +12940,63 @@ function SeguimientoPublico() {
       return /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin áreas" });
     }
     const hist = historiales[tarea.id] || [];
-    const estadosPorArea = areasTarea.map((area) => {
+    const estadosPorArea = [];
+    const checkedPorArea = [];
+    areasTarea.forEach((area) => {
       const areaNorm = normalize(area.nombre);
       const obs = hist.filter((h) => {
         const resolved = resolveAreaFromHistEntry(h) || "";
         return normalize(resolved) === areaNorm;
       });
-      if (obs.length === 0) return "Pendiente";
-      return obs[obs.length - 1].estado || "Pendiente";
+      if (obs.length === 0) {
+        estadosPorArea.push("Pendiente");
+        checkedPorArea.push(false);
+      } else {
+        const anyVisto = obs.some((o) => o && o.comentario && /visto/i.test(String(o.comentario)));
+        checkedPorArea.push(!!anyVisto);
+        const ultimo = obs[0] || obs[obs.length - 1];
+        const estadoRaw = ultimo && (ultimo.estado || ultimo.estado_tarea || ultimo.estado_actual) || "";
+        const estadoNorm = String(estadoRaw || "").trim();
+        if (/finaliz/i.test(estadoNorm)) estadosPorArea.push("Finalizada");
+        else if (/en\s*proceso|proceso|procesando|enproceso/i.test(estadoNorm)) estadosPorArea.push("En proceso");
+        else estadosPorArea.push("Pendiente");
+      }
     });
     const getSegmentColor = (estado) => {
+      if (!estado) return "#eee";
       if (estado === "Finalizada") return "#2ecc71";
       if (estado === "En proceso") return "#f39c12";
-      if (estado === "Pendiente" || estado === null) return "#e74c3c";
-      return "#eee";
+      return "#e74c3c";
     };
     const porcentaje = Math.round(estadosPorArea.filter((e) => e === "Finalizada").length / areasTarea.length * 100);
-    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { width: 320 }, children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 2 }, children: areasTarea.map((area) => /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { flex: 1, textAlign: "center", fontSize: 11 }, children: area.nombre }, area.id)) }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", height: 18, borderRadius: 9, overflow: "hidden", border: "1px solid #ccc" }, children: estadosPorArea.map((estado, idx) => /* @__PURE__ */ jsxRuntimeExports.jsx(
-        "div",
-        {
-          style: {
-            flex: 1,
-            background: getSegmentColor(estado),
-            transition: "background 0.3s",
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            color: "#fff",
-            fontWeight: "bold",
-            fontSize: 12
-          },
-          children: estado === "Finalizada" ? "✔" : ""
-        },
-        areasTarea[idx].id
-      )) }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { textAlign: "right", fontSize: 12, marginTop: 2 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("b", { children: [
+    return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { width: 440 }, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 6 }, children: areasTarea.map((area) => /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { flex: 1, textAlign: "center", fontSize: 13, fontWeight: 600 }, children: area.nombre }, area.id)) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", height: 24, borderRadius: 12, overflow: "visible", border: "1px solid #ccc" }, children: estadosPorArea.map((estado, idx) => {
+        const areaId = areasTarea[idx].id;
+        const notifObj = notifications[tarea.id] || { areas: [], users: [] };
+        const hasNotif = (notifObj.areas || []).includes(areaId) || (notifObj.users || []).includes(usuario == null ? void 0 : usuario.id);
+        return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { flex: 1, position: "relative" }, children: [
+          hasNotif && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { position: "absolute", top: -18, left: "50%", transform: "translateX(-50%)", background: "#ff6f00", color: "#fff", borderRadius: 999, padding: "2px 6px", fontSize: 12, fontWeight: 700 }, children: "!" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx(
+            "div",
+            {
+              style: {
+                height: "100%",
+                background: getSegmentColor(estado),
+                transition: "background 0.3s",
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                color: "#fff",
+                fontWeight: "bold",
+                fontSize: 16
+              },
+              children: checkedPorArea[idx] ? "✔" : ""
+            }
+          )
+        ] }, areaId);
+      }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { textAlign: "right", fontSize: 13, marginTop: 6 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("b", { children: [
         porcentaje,
         "%"
       ] }) })
@@ -12564,9 +13007,16 @@ function SeguimientoPublico() {
     const hist = historiales[tarea.id] || [];
     if (areasTarea.length === 0) return { texto: "Sin áreas", color: "#888" };
     const estadosPorArea = areasTarea.map((area) => {
-      const obs = hist.filter((h) => h.area === area.nombre);
+      const areaNorm = normalize(area.nombre);
+      const obs = hist.filter((h) => normalize(resolveAreaFromHistEntry(h) || "") === areaNorm);
       if (obs.length === 0) return "Pendiente";
-      return obs[obs.length - 1].estado || "Pendiente";
+      const ultimo = obs[0] || obs[obs.length - 1];
+      const estadoRaw = ultimo && (ultimo.estado || ultimo.estado_tarea || ultimo.estado_actual) || "Pendiente";
+      const estadoNorm = String(estadoRaw).trim();
+      if (/finaliz/i.test(estadoNorm)) return "Finalizada";
+      if (/en\s*proceso|proceso|procesando|enproceso/i.test(estadoNorm)) return "En proceso";
+      if (/pendiente|pend/i.test(estadoNorm)) return "Pendiente";
+      return estadoNorm || "Pendiente";
     });
     if (estadosPorArea.every((e) => e === null || e === "Pendiente")) return { texto: "Pendiente", color: "#888" };
     if (estadosPorArea.every((e) => e === "Finalizada")) return { texto: "Finalizada", color: "#2ecc71" };
@@ -12578,20 +13028,20 @@ function SeguimientoPublico() {
     setMarquesinaKey((prev) => prev + 1);
   }, [mensaje, infoImportante]);
   return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { padding: 24 }, children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", justifyContent: "center", alignItems: "center", marginTop: 16, marginBottom: 16 }, children: /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { style: { margin: 0 }, children: "Seguimiento de Tareas (Vista Pública)" }) }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { marginTop: 30 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { style: { width: "100%", borderCollapse: "collapse" }, children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 16, marginBottom: 16 }, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { style: { margin: 0 }, children: "Seguimiento de Tareas (Vista Pública)" }) }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", {})
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { marginTop: 30 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "shared-table", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Creación" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Usuario responsable" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Empresa" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Detalle" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Estado" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Progreso por área" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Fecha de entrega" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Última actualización" })
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "12%" }, children: "Creación" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "12%" }, children: "Fecha de entrega" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "20%" }, children: "Empresa" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "20%" }, children: "Máquina / Equipo" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "36%" }, children: "Progreso por área" })
       ] }) }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("tbody", { children: [
-        tareas.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 8, children: "No hay tareas registradas." }) }),
+        tareas.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 5, children: "No hay tareas registradas." }) }),
         (() => {
           let tareasAMostrar = [];
           if (tareas.length <= tareasPorVista) {
@@ -12602,19 +13052,42 @@ function SeguimientoPublico() {
           }
           return tareasAMostrar.map((t2) => {
             const estadoGlobal = getEstadoGlobal(t2);
-            return /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { style: { borderBottom: "1px solid #eee" }, children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.usuario_nombre || t2.usuario_responsable || t2.creador || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin usuario" }) }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.titulo }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8, maxWidth: 220, whiteSpace: "pre-line", overflowWrap: "break-word" }, children: t2.detalle || t2.descripcion || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin detalle" }) }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { background: estadoGlobal.color, color: "#fff", padding: "2px 10px", borderRadius: 8 }, children: estadoGlobal.texto }) }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: renderBarraAvance(t2) }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_entrega || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin fecha" }) }),
-              /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { style: { padding: 8 }, children: [
-                t2.fecha_actualizacion ? new Date(t2.fecha_actualizacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "",
-                /* @__PURE__ */ jsxRuntimeExports.jsx("br", {}),
-                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { fontSize: 11, color: "#888" }, children: t2.area || "" })
-              ] })
+            return /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { className: "table-row", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "12%" }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "12%" }, children: t2.fecha_entrega ? new Date(t2.fecha_entrega).toLocaleDateString("es-CO", { timeZone: "America/Bogota", day: "2-digit", month: "2-digit", year: "numeric" }) : /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin fecha" }) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "20%" }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx(Link, { to: `/tarea/${t2.id}`, children: t2.titulo }),
+                (() => {
+                  try {
+                    const usuario2 = JSON.parse(localStorage.getItem("usuario")) || {};
+                    const areaOfUser = ROLE_AREA_MAP[usuario2.rol_id] || usuario2.rol_id;
+                    const notifObj = notifications[t2.id] || { areas: [], users: [] };
+                    const has = (notifObj.areas || []).includes(areaOfUser) || (notifObj.users || []).includes(usuario2 == null ? void 0 : usuario2.id);
+                    if (has) return /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { background: "#ff6f00", color: "#fff", borderRadius: 6, padding: "2px 6px", fontSize: 12, fontWeight: 700 }, children: "!" });
+                  } catch (e) {
+                  }
+                  return null;
+                })()
+              ] }) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "20%" }, children: t2.maquina || t2.equipo || t2.maquina_equipo || t2.equipo_maquina || t2.device || t2.maquinaEquipo || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "No aplica" }) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { width: "36%" }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", flexDirection: "column", gap: 6 }, children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { alignSelf: "flex-start" }, children: /* @__PURE__ */ jsxRuntimeExports.jsx(
+                  "span",
+                  {
+                    style: {
+                      background: estadoGlobal.color || "#888",
+                      color: "#fff",
+                      padding: "4px 8px",
+                      borderRadius: 12,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      display: "inline-block"
+                    },
+                    children: estadoGlobal.texto
+                  }
+                ) }),
+                /* @__PURE__ */ jsxRuntimeExports.jsx("div", { title: estadoGlobal.texto, "aria-label": `Estado global: ${estadoGlobal.texto}`, children: renderBarraAvance(t2) })
+              ] }) })
             ] }, t2.id);
           });
         })()
@@ -32838,15 +33311,64 @@ const AREAS = [
   { id: 4, nombre: "Contabilidad" },
   { id: 5, nombre: "Administración" }
 ];
+const normalizeString = (s) => {
+  if (!s && s !== "") return "";
+  try {
+    return String(s).normalize("NFD").replace(new RegExp("\\p{Diacritic}", "gu"), "").replace(/[^\w\s-]/g, "").toLowerCase().trim().replace(/\s+/g, " ");
+  } catch (e) {
+    return String(s || "").toLowerCase().trim();
+  }
+};
+function levenshtein(a, b) {
+  const m2 = a.length;
+  const n2 = b.length;
+  if (m2 === 0) return n2;
+  if (n2 === 0) return m2;
+  const dp = Array.from({ length: m2 + 1 }, () => new Array(n2 + 1).fill(0));
+  for (let i = 0; i <= m2; i++) dp[i][0] = i;
+  for (let j = 0; j <= n2; j++) dp[0][j] = j;
+  for (let i = 1; i <= m2; i++) {
+    for (let j = 1; j <= n2; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return dp[m2][n2];
+}
+const similarEnough = (a, b, threshold = 0.8) => {
+  const na = normalizeString(a || "");
+  const nb2 = normalizeString(b || "");
+  if (!na && !nb2) return true;
+  if (!na || !nb2) return false;
+  if (na.includes(nb2) || nb2.includes(na)) return true;
+  const dist2 = levenshtein(na, nb2);
+  const maxLen = Math.max(na.length, nb2.length);
+  if (maxLen === 0) return false;
+  const sim = 1 - dist2 / maxLen;
+  return sim >= threshold;
+};
 function HistorialTareas() {
   const [tareas, setTareas] = reactExports.useState([]);
   const [historiales, setHistoriales] = reactExports.useState({});
   const [expanded, setExpanded] = reactExports.useState({});
   const navigate = useNavigate();
   const usuario = JSON.parse(localStorage.getItem("usuario"));
+  const [companyFilter, setCompanyFilter] = reactExports.useState("");
   reactExports.useEffect(() => {
-    api.get(`/api/tareas/${usuario.id}`).then((res) => setTareas(res.data)).catch(() => setTareas([]));
+    api.get(`/api/tareas/0?include_archived=1`).then((res) => setTareas(res.data || [])).catch(() => setTareas([]));
   }, []);
+  const companiesMap = {};
+  tareas.forEach((t2) => {
+    const raw = (t2.empresa || t2.titulo || "").toString().trim();
+    const key = normalizeString(raw);
+    if (raw && !companiesMap[key]) companiesMap[key] = raw;
+  });
+  const companies = Object.values(companiesMap);
+  const visibleTasks = tareas.filter((t2) => {
+    if (!companyFilter) return true;
+    const name = (t2.empresa || t2.titulo || "").toString();
+    return similarEnough(name, companyFilter, 0.8);
+  });
   const toggleHistorial = async (tareaId) => {
     setExpanded((prev) => ({ ...prev, [tareaId]: !prev[tareaId] }));
     if (!historiales[tareaId]) {
@@ -32854,32 +33376,70 @@ function HistorialTareas() {
       setHistoriales((prev) => ({ ...prev, [tareaId]: res.data }));
     }
   };
-  const descargarExcel = () => {
+  const unarchiveTask = async (tareaId) => {
+    var _a, _b;
+    if (!usuario) return alert("Necesitas iniciar sesión con permisos para desarchivar");
+    const allowed = [1, 3, 6];
+    if (!allowed.includes(usuario.rol_id)) return alert("No tienes permisos para desarchivar esta tarea");
+    if (!window.confirm("¿Confirmas desarchivar la tarea?")) return;
+    try {
+      const token = localStorage.getItem("token");
+      await api.put(`/api/tareas/${tareaId}/unarchive`, {}, { headers: { Authorization: `Bearer ${token}` } });
+      setTareas((prev) => prev.map((t2) => t2.id === tareaId ? { ...t2, archived: 0 } : t2));
+      setExpanded((prev) => ({ ...prev, [tareaId]: prev[tareaId] }));
+      alert("Tarea desarchivada correctamente");
+    } catch (err) {
+      console.error("Unarchive error", err);
+      alert(((_b = (_a = err.response) == null ? void 0 : _a.data) == null ? void 0 : _b.error) || "Error al desarchivar la tarea");
+    }
+  };
+  const descargarExcel = async () => {
+    const pendientes = visibleTasks.filter((t2) => !historiales[t2.id]);
+    let allHist = { ...historiales };
+    if (pendientes.length > 0) {
+      try {
+        const promises = pendientes.map((t2) => api.get(`/api/tareas/${t2.id}/historial`).then((r2) => ({ id: t2.id, data: r2.data })).catch(() => ({ id: t2.id, data: [] })));
+        const results = await Promise.all(promises);
+        results.forEach((r2) => {
+          allHist[r2.id] = r2.data;
+        });
+        setHistoriales(allHist);
+      } catch (e) {
+      }
+    }
     let data = [];
-    tareas.forEach((t2) => {
+    visibleTasks.forEach((t2) => {
       var _a;
-      const hist = historiales[t2.id] || [];
-      if (hist.length === 0) {
+      const hist = (allHist[t2.id] || []).length ? allHist[t2.id] : [];
+      if (!hist || hist.length === 0) {
         data.push({
-          Tarea: t2.titulo,
-          Estado: t2.estado,
-          "Área actual": ((_a = AREAS.find((a) => a.id === t2.area_actual_id)) == null ? void 0 : _a.nombre) || t2.area_actual_id,
-          Fecha: "",
-          Usuario: "",
-          Área: "",
-          Observación: ""
+          "Creación": t2.fecha_creacion || "",
+          "Tarea": t2.titulo,
+          "Archivada": t2.archived ? "Sí" : "No",
+          "Máquina/Equipo": t2.maquina || t2.equipo || t2.maquina_equipo || t2.equipo_maquina || t2.device || t2.maquinaEquipo || "",
+          "Descripción": t2.descripcion || t2.detalle || "",
+          "Estado actual": t2.estado || "",
+          "Área actual": ((_a = AREAS.find((a) => a.id === t2.area_actual_id)) == null ? void 0 : _a.nombre) || t2.area_actual_id || "",
+          "Fecha historial": "",
+          "Usuario historial": "",
+          "Área historial": "",
+          "Observación": ""
         });
       } else {
         hist.forEach((h) => {
           var _a2;
           data.push({
-            Tarea: t2.titulo,
-            Estado: h.estado,
-            "Área actual": ((_a2 = AREAS.find((a) => a.id === t2.area_actual_id)) == null ? void 0 : _a2.nombre) || t2.area_actual_id,
-            Fecha: h.fecha,
-            Usuario: h.usuario,
-            Área: h.area,
-            Observación: h.comentario
+            "Creación": t2.fecha_creacion || "",
+            "Tarea": t2.titulo,
+            "Archivada": t2.archived ? "Sí" : "No",
+            "Máquina/Equipo": t2.maquina || t2.equipo || t2.maquina_equipo || t2.equipo_maquina || t2.device || t2.maquinaEquipo || "",
+            "Descripción": t2.descripcion || t2.detalle || "",
+            "Estado actual": t2.estado || "",
+            "Área actual": ((_a2 = AREAS.find((a) => a.id === t2.area_actual_id)) == null ? void 0 : _a2.nombre) || t2.area_actual_id || "",
+            "Fecha historial": h.fecha || "",
+            "Usuario historial": h.usuario || "",
+            "Área historial": h.area || "",
+            "Observación": h.comentario || ""
           });
         });
       }
@@ -32893,32 +33453,50 @@ function HistorialTareas() {
     /* @__PURE__ */ jsxRuntimeExports.jsx("h1", { style: { textAlign: "center" }, children: "Historial de Tareas" }),
     /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", justifyContent: "space-between", marginBottom: 16 }, children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => navigate(-1), children: "Regresar" }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: descargarExcel, children: "Descargar Excel" })
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", gap: 8, alignItems: "center" }, children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("label", { style: { fontWeight: 600 }, children: "Filtrar por empresa:" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsxs("select", { value: companyFilter, onChange: (e) => setCompanyFilter(e.target.value), children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: "", children: "Todas" }),
+          companies.map((c) => /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: c, children: c }, c))
+        ] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: descargarExcel, children: "Descargar Excel" })
+      ] })
     ] }),
-    /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { style: { width: "100%", borderCollapse: "collapse", marginTop: 20 }, children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { className: "shared-table", children: [
       /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Creación" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Título" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Estado" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Área actual" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 8 }, children: "Ver historial" })
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "12%" }, children: "Creación" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "30%" }, children: "Título" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "14%" }, children: "Máquina / Equipo" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "20%" }, children: "Descripción" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "10%" }, children: "Estado" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "14%" }, children: "Área actual" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { className: "shared-th", style: { width: "10%" }, children: "Ver historial" })
       ] }) }),
       /* @__PURE__ */ jsxRuntimeExports.jsxs("tbody", { children: [
-        tareas.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 5, children: "No hay tareas registradas." }) }),
-        tareas.map((t2) => {
+        visibleTasks.length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsx("td", { colSpan: 5, children: "No hay tareas registradas." }) }),
+        visibleTasks.map((t2) => {
           var _a;
           return /* @__PURE__ */ jsxRuntimeExports.jsxs(React.Fragment, { children: [
-            /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { style: { borderBottom: "1px solid #eee" }, children: [
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "" }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.titulo }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: t2.estado }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: ((_a = AREAS.find((a) => a.id === t2.area_actual_id)) == null ? void 0 : _a.nombre) || t2.area_actual_id }),
-              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 8 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { onClick: () => toggleHistorial(t2.id), children: [
+            /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { className: "table-row", children: [
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", children: t2.fecha_creacion ? new Date(t2.fecha_creacion).toLocaleString("es-CO", { timeZone: "America/Bogota" }) : "" }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+                /* @__PURE__ */ jsxRuntimeExports.jsx("span", { children: t2.titulo }),
+                t2.archived ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
+                  /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { background: "#f8d7da", color: "#721c24", padding: "2px 6px", borderRadius: 6, fontSize: 12, border: "1px solid #f5c6cb" }, children: "Archivada" }),
+                  usuario && [1, 3, 6].includes(usuario.rol_id) && /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => unarchiveTask(t2.id), style: { marginLeft: 6, background: "#28a745", color: "#fff", border: "none", padding: "4px 8px", borderRadius: 6 }, children: "Desarchivar" })
+                ] }) : null
+              ] }) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", children: t2.maquina || t2.equipo || t2.maquina_equipo || t2.equipo_maquina || t2.device || t2.maquinaEquipo || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "No aplica" }) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", style: { maxWidth: 320, whiteSpace: "pre-line", overflowWrap: "break-word" }, children: t2.descripcion || t2.detalle || /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { color: "#888" }, children: "Sin descripción" }) }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", children: t2.estado }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", children: ((_a = AREAS.find((a) => a.id === t2.area_actual_id)) == null ? void 0 : _a.nombre) || t2.area_actual_id }),
+              /* @__PURE__ */ jsxRuntimeExports.jsx("td", { className: "shared-td", children: /* @__PURE__ */ jsxRuntimeExports.jsxs("button", { onClick: () => toggleHistorial(t2.id), children: [
                 expanded[t2.id] ? "Ocultar" : "Ver",
                 " historial"
               ] }) })
             ] }),
-            expanded[t2.id] && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { colSpan: 5, style: { background: "#fafafa", padding: 8 }, children: [
+            expanded[t2.id] && /* @__PURE__ */ jsxRuntimeExports.jsx("tr", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("td", { colSpan: 5, style: { background: "#fafafa", padding: 12 }, children: [
+              t2.archived && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { background: "#fff3cd", color: "#856404", padding: 8, borderRadius: 6, marginBottom: 8, border: "1px solid #ffeeba" }, children: "Esta tarea está archivada. Aparece aquí solo para referencia histórica." }),
               /* @__PURE__ */ jsxRuntimeExports.jsx("b", { children: "Historial:" }),
               /* @__PURE__ */ jsxRuntimeExports.jsxs("ul", { children: [
                 (historiales[t2.id] || []).length === 0 && /* @__PURE__ */ jsxRuntimeExports.jsx("li", { children: "No hay observaciones." }),
@@ -33060,6 +33638,23 @@ function GestionUsuarios() {
     setMensaje("");
     setError("");
   };
+  const crearUsuario = async () => {
+    var _a, _b;
+    setError("");
+    setMensaje("");
+    if (!form.nombre || !form.email || !form.password) {
+      setError("Nombre, email y contraseña son obligatorios para crear un usuario");
+      return;
+    }
+    try {
+      await api.post("/api/usuarios", { ...form, rol_id: Number(form.rol_id) }, { headers: { Authorization: `Bearer ${localStorage.getItem("token")}` } });
+      setMensaje("Usuario creado correctamente");
+      setForm({ nombre: "", email: "", rol_id: 1, password: "" });
+      cargarUsuarios();
+    } catch (err) {
+      setError(((_b = (_a = err.response) == null ? void 0 : _a.data) == null ? void 0 : _b.error) || "Error al crear usuario");
+    }
+  };
   const cancelarEdicion = () => {
     setEditandoId(null);
     setForm({ nombre: "", email: "", rol_id: 1, password: "" });
@@ -33093,32 +33688,45 @@ function GestionUsuarios() {
     }
   };
   if (!puedeGestionar) return /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { padding: 24 }, children: "No tienes permiso para acceder a la gestión de usuarios." });
-  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { maxWidth: 900, margin: "40px auto", padding: 24, background: "#f8f8f8", borderRadius: 8, border: "1px solid #ddd" }, children: [
-    /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => navigate(-1), style: { marginBottom: 16 }, children: "← Regresar" }),
-    /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { children: "Gestión de usuarios" }),
-    cargando ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { children: "Cargando..." }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { style: { width: "100%", borderCollapse: "collapse", marginTop: 20 }, children: [
-      /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "ID" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Nombre" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Email" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Rol" }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { children: "Acciones" })
+  return /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { maxWidth: 980, margin: "32px auto", padding: 20, background: "#fafafa", borderRadius: 10, border: "1px solid #e6e9ee", boxShadow: "0 2px 6px rgba(0,0,0,0.03)" }, children: [
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 }, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => navigate(-1), style: { padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1", background: "#fff" }, children: "← Regresar" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("h2", { style: { margin: 0 }, children: "Gestión de usuarios" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsx("div", {})
+    ] }),
+    /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { marginTop: 8, marginBottom: 18, padding: 14, borderRadius: 8, background: "#fff", border: "1px solid #e6eef8" }, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("h3", { style: { marginTop: 0, marginBottom: 8 }, children: "Crear nuevo usuario" }),
+      /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { placeholder: "Nombre", value: form.nombre, onChange: (e) => setForm((f2) => ({ ...f2, nombre: e.target.value })), style: { padding: 8, minWidth: 180, flex: "1 1 220px", border: "1px solid #d1d5db", borderRadius: 6 } }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { placeholder: "Email", value: form.email, onChange: (e) => setForm((f2) => ({ ...f2, email: e.target.value })), style: { padding: 8, minWidth: 200, flex: "1 1 260px", border: "1px solid #d1d5db", borderRadius: 6 } }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("select", { value: form.rol_id, onChange: (e) => setForm((f2) => ({ ...f2, rol_id: Number(e.target.value) })), style: { padding: 8, border: "1px solid #d1d5db", borderRadius: 6 }, children: Object.entries(rolesNombres).map(([id2, nombre]) => /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: id2, children: nombre }, id2)) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "password", placeholder: "Contraseña", value: form.password, onChange: (e) => setForm((f2) => ({ ...f2, password: e.target.value })), style: { padding: 8, minWidth: 160, border: "1px solid #d1d5db", borderRadius: 6 } }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: crearUsuario, style: { background: "#1976d2", color: "#fff", padding: "8px 14px", borderRadius: 6, border: "none" }, children: "Crear" })
+      ] })
+    ] }),
+    cargando ? /* @__PURE__ */ jsxRuntimeExports.jsx("div", { children: "Cargando..." }) : /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { overflowX: "auto", marginTop: 12 }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("table", { style: { width: "100%", borderCollapse: "collapse", marginTop: 8, background: "#fff", borderRadius: 6, overflow: "hidden" }, children: [
+      /* @__PURE__ */ jsxRuntimeExports.jsx("thead", { style: { background: "#f1f5f9" }, children: /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 12, borderBottom: "1px solid #e6eef8" }, children: "ID" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 12, borderBottom: "1px solid #e6eef8" }, children: "Nombre" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 12, borderBottom: "1px solid #e6eef8" }, children: "Email" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "left", padding: 12, borderBottom: "1px solid #e6eef8" }, children: "Rol" }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("th", { style: { textAlign: "center", padding: 12, borderBottom: "1px solid #e6eef8" }, children: "Acciones" })
       ] }) }),
-      /* @__PURE__ */ jsxRuntimeExports.jsx("tbody", { children: usuarios.map((u2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { style: { background: editandoId === u2.id ? "#e3f2fd" : "transparent" }, children: [
-        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: u2.id }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: editandoId === u2.id ? /* @__PURE__ */ jsxRuntimeExports.jsx("input", { value: form.nombre, onChange: (e) => setForm((f2) => ({ ...f2, nombre: e.target.value })) }) : u2.nombre }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: editandoId === u2.id ? /* @__PURE__ */ jsxRuntimeExports.jsx("input", { value: form.email, onChange: (e) => setForm((f2) => ({ ...f2, email: e.target.value })) }) : u2.email }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: editandoId === u2.id ? /* @__PURE__ */ jsxRuntimeExports.jsx("select", { value: form.rol_id, onChange: (e) => setForm((f2) => ({ ...f2, rol_id: Number(e.target.value) })), children: Object.entries(rolesNombres).map(([id2, nombre]) => /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: id2, children: nombre }, id2)) }) : rolesNombres[u2.rol_id] }),
-        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { children: editandoId === u2.id ? /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "password", placeholder: "Nueva contraseña (opcional)", value: form.password, onChange: (e) => setForm((f2) => ({ ...f2, password: e.target.value })), style: { marginRight: 8 } }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => guardarEdicion(u2.id), children: "Guardar" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: cancelarEdicion, style: { marginLeft: 8 }, children: "Cancelar" })
-        ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs(jsxRuntimeExports.Fragment, { children: [
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => iniciarEdicion(u2), children: "Editar" }),
-          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => eliminarUsuario(u2.id), style: { marginLeft: 8, color: "red" }, children: "Eliminar" })
+      /* @__PURE__ */ jsxRuntimeExports.jsx("tbody", { children: usuarios.map((u2) => /* @__PURE__ */ jsxRuntimeExports.jsxs("tr", { style: { background: editandoId === u2.id ? "#e9f6ff" : "transparent" }, children: [
+        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 10, borderBottom: "1px solid #f1f5f9", width: 60 }, children: u2.id }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 10, borderBottom: "1px solid #f1f5f9" }, children: editandoId === u2.id ? /* @__PURE__ */ jsxRuntimeExports.jsx("input", { value: form.nombre, onChange: (e) => setForm((f2) => ({ ...f2, nombre: e.target.value })), style: { padding: 8, width: "100%", border: "1px solid #d1d5db", borderRadius: 6 } }) : /* @__PURE__ */ jsxRuntimeExports.jsx("span", { style: { fontWeight: 500 }, children: u2.nombre }) }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 10, borderBottom: "1px solid #f1f5f9", wordBreak: "break-all" }, children: editandoId === u2.id ? /* @__PURE__ */ jsxRuntimeExports.jsx("input", { value: form.email, onChange: (e) => setForm((f2) => ({ ...f2, email: e.target.value })), style: { padding: 8, width: "100%", border: "1px solid #d1d5db", borderRadius: 6 } }) : u2.email }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 10, borderBottom: "1px solid #f1f5f9" }, children: editandoId === u2.id ? /* @__PURE__ */ jsxRuntimeExports.jsx("select", { value: form.rol_id, onChange: (e) => setForm((f2) => ({ ...f2, rol_id: Number(e.target.value) })), style: { padding: 8, border: "1px solid #d1d5db", borderRadius: 6 }, children: Object.entries(rolesNombres).map(([id2, nombre]) => /* @__PURE__ */ jsxRuntimeExports.jsx("option", { value: id2, children: nombre }, id2)) }) : rolesNombres[u2.rol_id] }),
+        /* @__PURE__ */ jsxRuntimeExports.jsx("td", { style: { padding: 10, borderBottom: "1px solid #f1f5f9", textAlign: "center" }, children: editandoId === u2.id ? /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", justifyContent: "center", gap: 8 }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("input", { type: "password", placeholder: "Nueva contraseña (opcional)", value: form.password, onChange: (e) => setForm((f2) => ({ ...f2, password: e.target.value })), style: { padding: 8, border: "1px solid #d1d5db", borderRadius: 6 } }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => guardarEdicion(u2.id), style: { background: "#16a34a", color: "#fff", padding: "8px 10px", borderRadius: 6, border: "none" }, children: "Guardar" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: cancelarEdicion, style: { padding: "8px 10px", borderRadius: 6, border: "1px solid #cbd5e1" }, children: "Cancelar" })
+        ] }) : /* @__PURE__ */ jsxRuntimeExports.jsxs("div", { style: { display: "flex", justifyContent: "center", gap: 8 }, children: [
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => iniciarEdicion(u2), style: { padding: "6px 10px", borderRadius: 6, border: "1px solid #cbd5e1", background: "#fff" }, children: "Editar" }),
+          /* @__PURE__ */ jsxRuntimeExports.jsx("button", { onClick: () => eliminarUsuario(u2.id), style: { padding: "6px 10px", borderRadius: 6, border: "1px solid #fca5a5", background: "#fff", color: "#b91c1c" }, children: "Eliminar" })
         ] }) })
       ] }, u2.id)) })
-    ] }),
+    ] }) }),
     mensaje && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { color: "green", marginTop: 16 }, children: mensaje }),
     error && /* @__PURE__ */ jsxRuntimeExports.jsx("div", { style: { color: "red", marginTop: 16 }, children: error })
   ] });

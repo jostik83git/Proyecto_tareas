@@ -1,3 +1,38 @@
+.shared-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 20px;
+  font-size: 19px; /* aumentado para mayor legibilidad (+2px) */
+  color: #111827;
+}
+.shared-th {
+  text-align: left;
+  padding: 10px;
+  font-size: 19px;
+  font-weight: 600;
+  color: #111827;
+}
+.shared-td {
+  padding: 10px;
+  vertical-align: top;
+  font-size: 19px;
+  color: #111827;
+}
+.table-row { border-bottom: 1px solid #eee; }
+.table-badge {
+  padding: 6px 10px;
+  border-radius: 12px;
+  color: #fff;
+  font-weight: 700;
+  display: inline-block;
+  font-size: 16px; /* aumentado (+2px) */
+}
+
+/* Responsive tweaks */
+@media (max-width: 800px) {
+  .shared-table { font-size: 17px; }
+  .shared-th, .shared-td { padding: 8px; }
+}
 body {
   font-family: system-ui, sans-serif;
   background-color: #f0f2f5;
@@ -16,6 +51,29 @@ body {
   margin: 0;
   padding: 0;
 }
+
+/* --- Global font size increase --- */
+/* Increase base font for better readability across the app. */
+html {
+  /* Base size; components using rem will scale. */
+  font-size: 18px;
+}
+body {
+  /* Ensure form controls and text inherit a larger size */
+  font-size: 1rem;
+}
+
+/* Make sure common controls and table text are readable */
+input, textarea, select, button {
+  font-size: 1rem;
+}
+table, th, td {
+  font-size: 0.95rem;
+}
+h1 { font-size: 2.2rem; }
+h2 { font-size: 1.8rem; }
+h3 { font-size: 1.4rem; }
+
 
 /* Ajuste de fuentes y paddings en móvil */
 @media (max-width: 600px) {

@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import api from '../api';
+import { Link } from 'react-router-dom';
+import '../styles/tables.css';
 
 const AREAS = [
   { id: 1, nombre: 'Operación' },
@@ -8,6 +10,16 @@ const AREAS = [
   { id: 4, nombre: 'Contabilidad' },
   { id: 5, nombre: 'Administración' },
 ];
+
+const ROLE_AREA_MAP = {
+  1: 1,
+  2: 1,
+  3: 3,
+  4: 3,
+  5: 2,
+  6: 5,
+  7: 4
+};
 
 function SeguimientoPublico() {
   // Declarar 'tareas' antes de cualquier uso en hooks
@@ -19,6 +31,7 @@ function SeguimientoPublico() {
     setIndiceCarrusel(0);
   }, [tareas.length, JSON.stringify(tareas.map(t => t && t.id).sort())]);
   const [historiales, setHistoriales] = useState({}); // { tareaId: [historial] }
+  const [notifications, setNotifications] = useState({}); // { tareaId: [areaIds] }
   const [mensaje, setMensaje] = useState('');
   const [cargandoMensaje, setCargandoMensaje] = useState(true);
   const [infoImportante, setInfoImportante] = useState('');
@@ -79,6 +92,9 @@ function SeguimientoPublico() {
       .finally(() => setCargandoInfoImportante(false));
   }, []);
 
+  // Usuario autenticado (para mostrar acciones como ver historial)
+  const usuario = JSON.parse(localStorage.getItem('usuario'));
+
   useEffect(() => {
     const fetchTareas = async () => {
       const res = await api.get('/api/tareas/0').catch(() => ({ data: [] }));
@@ -91,11 +107,38 @@ function SeguimientoPublico() {
         allHistorial[t.id] = hist;
       }
       setHistoriales(allHistorial);
+      // Cargar notificaciones por tarea (áreas + usuarios)
+      try {
+        const token = localStorage.getItem('token');
+        const allNotif = {};
+        const promises = (Array.isArray(res.data) ? res.data : []).map(t => api.get(`/api/tareas/${t.id}/notifications`, { headers: { Authorization: `Bearer ${token}` } }).then(r => ({ id: t.id, areas: r.data.areas || [], users: r.data.users || [] })).catch(() => ({ id: t.id, areas: [], users: [] })));
+        const results = await Promise.all(promises);
+        results.forEach(r => { allNotif[r.id] = { areas: r.areas, users: r.users }; });
+        setNotifications(allNotif);
+      } catch (e) {
+        // ignore
+      }
     };
     fetchTareas();
-    const interval = setInterval(fetchTareas, 30000); // auto-refresh cada 30s
+    const interval = setInterval(fetchTareas, 60000); // auto-refresh cada 30s
     return () => clearInterval(interval);
   }, []);
+
+  // Escuchar eventos para actualizar notificaciones cuando otra vista las marque como leídas
+  useEffect(() => {
+        const handler = async () => {
+      try {
+        const allNotif = {};
+            const token = localStorage.getItem('token');
+            const promises = (tareas || []).map(t => api.get(`/api/tareas/${t.id}/notifications`, { headers: { Authorization: `Bearer ${token}` } }).then(r => ({ id: t.id, areas: r.data.areas || [], users: r.data.users || [] })).catch(() => ({ id: t.id, areas: [], users: [] })));
+            const results = await Promise.all(promises);
+            results.forEach(r => { allNotif[r.id] = { areas: r.areas, users: r.users }; });
+            setNotifications(allNotif);
+      } catch (e) {}
+    };
+    window.addEventListener('notificationsUpdated', handler);
+    return () => window.removeEventListener('notificationsUpdated', handler);
+  }, [tareas]);
 
   // --- Mejoras: carga de usuarios y resolución de áreas desde historial ---
   // Nuevo: lista de usuarios para mapear email->área
@@ -192,53 +235,75 @@ function SeguimientoPublico() {
       return <span style={{color:'#888'}}>Sin áreas</span>;
     }
     const hist = historiales[tarea.id] || [];
-    // Para cada área, buscar el último estado registrado (comparación normalizada)
-    const estadosPorArea = areasTarea.map(area => {
+    // Para cada área: por defecto 'Pendiente' (rojo). Si existe al menos una entrada en historial para el área -> checked = true
+    // Si el último estado es 'En proceso' -> naranja; si 'Finalizada' -> verde. El chulo se mantiene cuando hay historial para el área.
+    const estadosPorArea = [];
+    const checkedPorArea = [];
+    areasTarea.forEach(area => {
       const areaNorm = normalize(area.nombre);
-      // filtrar historial comparando área resuelta de cada entrada
       const obs = hist.filter(h => {
         const resolved = resolveAreaFromHistEntry(h) || '';
         return normalize(resolved) === areaNorm;
       });
-      if (obs.length === 0) return 'Pendiente';
-      return obs[obs.length - 1].estado || 'Pendiente';
+      if (obs.length === 0) {
+        estadosPorArea.push('Pendiente');
+        checkedPorArea.push(false);
+      } else {
+        // sólo marcar como visto si alguna entrada indica 'visto' en el comentario
+        const anyVisto = obs.some(o => (o && o.comentario && /visto/i.test(String(o.comentario))));
+        checkedPorArea.push(!!anyVisto);
+        const ultimo = obs[0] || obs[obs.length - 1];
+        const estadoRaw = (ultimo && (ultimo.estado || ultimo.estado_tarea || ultimo.estado_actual)) || '';
+        const estadoNorm = (String(estadoRaw || '').trim());
+        if (/finaliz/i.test(estadoNorm)) estadosPorArea.push('Finalizada');
+        else if (/en\s*proceso|proceso|procesando|enproceso/i.test(estadoNorm)) estadosPorArea.push('En proceso');
+        else estadosPorArea.push('Pendiente');
+      }
     });
-    // Un área está en verde solo si su último estado es 'Finalizada', en naranja si es 'En proceso', en rojo si es 'Pendiente'
     const getSegmentColor = (estado) => {
+      if (!estado) return '#eee';
       if (estado === 'Finalizada') return '#2ecc71';
       if (estado === 'En proceso') return '#f39c12';
-      if (estado === 'Pendiente' || estado === null) return '#e74c3c';
-      return '#eee';
+      return '#e74c3c';
     };
     const porcentaje = Math.round((estadosPorArea.filter(e => e === 'Finalizada').length / areasTarea.length) * 100);
     return (
-      <div style={{width: 320}}>
-        <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: 2}}>
+      <div style={{width: 440}}>
+        <div style={{display: 'flex', justifyContent: 'space-between', marginBottom: 6}}>
           {areasTarea.map(area => (
-            <span key={area.id} style={{flex: 1, textAlign: 'center', fontSize: 11}}>{area.nombre}</span>
+            <span key={area.id} style={{flex: 1, textAlign: 'center', fontSize: 13, fontWeight: 600}}>{area.nombre}</span>
           ))}
         </div>
-        <div style={{ display: 'flex', height: 18, borderRadius: 9, overflow: 'hidden', border: '1px solid #ccc' }}>
-          {estadosPorArea.map((estado, idx) => (
-            <div
-              key={areasTarea[idx].id}
-              style={{
-                flex: 1,
-                background: getSegmentColor(estado),
-                transition: 'background 0.3s',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#fff',
-                fontWeight: 'bold',
-                fontSize: 12,
-              }}
-            >
-              {estado === 'Finalizada' ? '✔' : ''}
-            </div>
-          ))}
+        <div style={{ display: 'flex', height: 24, borderRadius: 12, overflow: 'visible', border: '1px solid #ccc' }}>
+          {estadosPorArea.map((estado, idx) => {
+            const areaId = areasTarea[idx].id;
+            const notifObj = notifications[tarea.id] || { areas: [], users: [] };
+            const hasNotif = ((notifObj.areas || []).includes(areaId) || (notifObj.users || []).includes(usuario?.id));
+            return (
+              <div key={areaId} style={{flex: 1, position: 'relative'}}>
+                {hasNotif && (
+                  <div style={{position: 'absolute', top: -18, left: '50%', transform: 'translateX(-50%)', background: '#ff6f00', color: '#fff', borderRadius: 999, padding: '2px 6px', fontSize: 12, fontWeight: 700}}>!</div>
+                )}
+                <div
+                  style={{
+                    height: '100%',
+                    background: getSegmentColor(estado),
+                    transition: 'background 0.3s',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    color: '#fff',
+                    fontWeight: 'bold',
+                    fontSize: 16,
+                  }}
+                >
+                  {checkedPorArea[idx] ? '✔' : ''}
+                </div>
+              </div>
+            );
+          })}
         </div>
-        <div style={{textAlign: 'right', fontSize: 12, marginTop: 2}}>
+        <div style={{textAlign: 'right', fontSize: 13, marginTop: 6}}>
           <b>{porcentaje}%</b>
         </div>
       </div>
@@ -253,9 +318,16 @@ function SeguimientoPublico() {
     const hist = historiales[tarea.id] || [];
     if (areasTarea.length === 0) return { texto: 'Sin áreas', color: '#888' };
     const estadosPorArea = areasTarea.map(area => {
-      const obs = hist.filter(h => h.area === area.nombre);
+      const areaNorm = normalize(area.nombre);
+      const obs = hist.filter(h => normalize(resolveAreaFromHistEntry(h) || '') === areaNorm);
       if (obs.length === 0) return 'Pendiente';
-      return obs[obs.length - 1].estado || 'Pendiente';
+      const ultimo = obs[0] || obs[obs.length - 1];
+      const estadoRaw = (ultimo && (ultimo.estado || ultimo.estado_tarea || ultimo.estado_actual)) || 'Pendiente';
+      const estadoNorm = (String(estadoRaw || '').trim());
+      if (/finaliz/i.test(estadoNorm)) return 'Finalizada';
+      if (/en\s*proceso|proceso|procesando|enproceso/i.test(estadoNorm)) return 'En proceso';
+      if (/pendiente|pend/i.test(estadoNorm)) return 'Pendiente';
+      return estadoNorm || 'Pendiente';
     });
     // Si todas las áreas tienen estado null o 'Pendiente', mostrar 'Pendiente'
     if (estadosPorArea.every(e => e === null || e === 'Pendiente')) return { texto: 'Pendiente', color: '#888' };
@@ -274,29 +346,31 @@ function SeguimientoPublico() {
 
   return (
     <div style={{padding: 24}}>
-      {/* Solo el título, sin fecha/hora extra */}
-      <div style={{display: 'flex', justifyContent: 'center', alignItems: 'center', marginTop: 16, marginBottom: 16}}>
-        <h1 style={{margin: 0}}>Seguimiento de Tareas (Vista Pública)</h1>
+      {/* Cabecera: título y acciones */}
+      <div style={{display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 16, marginBottom: 16}}>
+        <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+          <h1 style={{margin: 0}}>Seguimiento de Tareas (Vista Pública)</h1>
+        </div>
+        <div>
+          {/* Historial no disponible en la vista pública */}
+        </div>
       </div>
       {/* El resto de la página (tareas, etc) */}
       <div style={{marginTop: 30}}>
-        <table style={{width: '100%', borderCollapse: 'collapse'}}>
+        <table className="shared-table">
           <thead>
             <tr>
-              <th style={{textAlign: 'left', padding: 8}}>Creación</th>
-              <th style={{textAlign: 'left', padding: 8}}>Usuario responsable</th>
-              <th style={{textAlign: 'left', padding: 8}}>Empresa</th>
-              <th style={{textAlign: 'left', padding: 8}}>Detalle</th>
-              <th style={{textAlign: 'left', padding: 8}}>Estado</th>
-              <th style={{textAlign: 'left', padding: 8}}>Progreso por área</th>
-              <th style={{textAlign: 'left', padding: 8}}>Fecha de entrega</th>
-              <th style={{textAlign: 'left', padding: 8}}>Última actualización</th>
-            </tr>
+                <th className="shared-th" style={{width: '12%'}}>Creación</th>
+                <th className="shared-th" style={{width: '12%'}}>Fecha de entrega</th>
+                <th className="shared-th" style={{width: '20%'}}>Empresa</th>
+                <th className="shared-th" style={{width: '20%'}}>Máquina / Equipo</th>
+                <th className="shared-th" style={{width: '36%'}}>Progreso por área</th>
+              </tr>
           </thead>
           <tbody>
-            {tareas.length === 0 && (
-              <tr><td colSpan={8}>No hay tareas registradas.</td></tr>
-            )}
+              {tareas.length === 0 && (
+                <tr><td colSpan={5}>No hay tareas registradas.</td></tr>
+              )}
             {(() => {
               let tareasAMostrar = [];
               if (tareas.length <= tareasPorVista) {
@@ -309,21 +383,53 @@ function SeguimientoPublico() {
               return tareasAMostrar.map(t => {
                 const estadoGlobal = getEstadoGlobal(t);
                 return (
-                  <tr key={t.id} style={{borderBottom: '1px solid #eee'}}>
-                    <td style={{padding: 8}}>{t.fecha_creacion ? new Date(t.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : ''}</td>
-                    <td style={{padding: 8}}>{t.usuario_nombre || t.usuario_responsable || t.creador || <span style={{color:'#888'}}>Sin usuario</span>}</td>
-                    <td style={{padding: 8}}>{t.titulo}</td>
-                    <td style={{padding: 8, maxWidth: 220, whiteSpace: 'pre-line', overflowWrap: 'break-word'}}>{t.detalle || t.descripcion || <span style={{color:'#888'}}>Sin detalle</span>}</td>
-                    <td style={{padding: 8}}>
-                      <span style={{background: estadoGlobal.color, color: '#fff', padding: '2px 10px', borderRadius: 8}}>
-                        {estadoGlobal.texto}
-                      </span>
-                    </td>
-                    <td style={{padding: 8}}>{renderBarraAvance(t)}</td>
-                    <td style={{padding: 8}}>{t.fecha_entrega || <span style={{color:'#888'}}>Sin fecha</span>}</td>
-                    <td style={{padding: 8}}>
-                      {t.fecha_actualizacion ? new Date(t.fecha_actualizacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : ''}<br />
-                      <span style={{fontSize: 11, color: '#888'}}>{t.area || ''}</span>
+                  <tr key={t.id} className="table-row">
+                      <td className="shared-td" style={{width: '12%'}}>{t.fecha_creacion ? new Date(t.fecha_creacion).toLocaleString('es-CO', { timeZone: 'America/Bogota' }) : ''}</td>
+                      <td className="shared-td" style={{width: '12%'}}>
+                        {t.fecha_entrega
+                          ? new Date(t.fecha_entrega).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: '2-digit', year: 'numeric' })
+                          : <span style={{color:'#888'}}>Sin fecha</span>
+                        }
+                      </td>
+                      <td className="shared-td" style={{width: '20%'}}>
+                        <div style={{display: 'flex', alignItems: 'center', gap: 8}}>
+                          <Link to={`/tarea/${t.id}`}>{t.titulo}</Link>
+                          {(() => {
+                            try {
+                              const usuario = JSON.parse(localStorage.getItem('usuario')) || {};
+                              const areaOfUser = ROLE_AREA_MAP[usuario.rol_id] || usuario.rol_id;
+                              const notifObj = notifications[t.id] || { areas: [], users: [] };
+                              const has = ((notifObj.areas || []).includes(areaOfUser) || (notifObj.users || []).includes(usuario?.id));
+                              if (has) return <span style={{background: '#ff6f00', color: '#fff', borderRadius: 6, padding: '2px 6px', fontSize: 12, fontWeight: 700}}>!</span>;
+                            } catch (e) {}
+                            return null;
+                          })()}
+                        </div>
+                      </td>
+                      <td className="shared-td" style={{width: '20%'}}>
+                        {t.maquina || t.equipo || t.maquina_equipo || t.equipo_maquina || t.device || t.maquinaEquipo || <span style={{color:'#888'}}>No aplica</span>}
+                      </td>
+                      <td className="shared-td" style={{width: '36%'}}>
+                      <div style={{display: 'flex', flexDirection: 'column', gap: 6}}>
+                        <div style={{alignSelf: 'flex-start'}}>
+                          <span
+                            style={{
+                              background: estadoGlobal.color || '#888',
+                              color: '#fff',
+                              padding: '4px 8px',
+                              borderRadius: 12,
+                              fontSize: 12,
+                              fontWeight: 600,
+                              display: 'inline-block'
+                            }}
+                          >
+                            {estadoGlobal.texto}
+                          </span>
+                        </div>
+                        <div title={estadoGlobal.texto} aria-label={`Estado global: ${estadoGlobal.texto}`}>
+                          {renderBarraAvance(t)}
+                        </div>
+                      </div>
                     </td>
                   </tr>
                 );

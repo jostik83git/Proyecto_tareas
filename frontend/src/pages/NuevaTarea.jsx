@@ -13,6 +13,7 @@ const AREAS = [
 function NuevaTarea() {
   const [titulo, setTitulo] = useState('');
   const [descripcion, setDescripcion] = useState('');
+  const [maquinaEquipo, setMaquinaEquipo] = useState('');
   const [areasSeleccionadas, setAreasSeleccionadas] = useState([]);
   const [error, setError] = useState('');
   const [fechaEntrega, setFechaEntrega] = useState('');
@@ -36,6 +37,7 @@ function NuevaTarea() {
       await api.post('/api/tareas', {
         titulo,
         descripcion,
+          maquina_equipo: maquinaEquipo,
         usuario_id: usuario.id,
         estado: 'Pendiente',
         areas_responsables: areasSeleccionadas,
@@ -64,6 +66,7 @@ function NuevaTarea() {
     <form onSubmit={handleSubmit} style={{display: 'flex', flexDirection: 'column', gap: 18}}>
       <input type="text" placeholder="Título" value={titulo} onChange={e => setTitulo(e.target.value)} style={{padding: 12, borderRadius: 8, border: '1px solid #b3c6e0', fontSize: 16, outline: 'none'}} />
       <textarea placeholder="Descripción" value={descripcion} onChange={e => setDescripcion(e.target.value)} style={{padding: 12, borderRadius: 8, border: '1px solid #b3c6e0', fontSize: 16, outline: 'none', minHeight: 60}} />
+  <input type="text" placeholder="Máquina / Equipo (opcional)" value={maquinaEquipo} onChange={e => setMaquinaEquipo(e.target.value)} style={{padding: 12, borderRadius: 8, border: '1px solid #b3c6e0', fontSize: 16, outline: 'none'}} />
       <div style={{marginBottom: 8}}>
         <b>Áreas responsables:</b><br />
         {AREAS.map(area => (

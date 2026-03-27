@@ -32,6 +32,7 @@ db.serialize(() => {
     descripcion TEXT,
     estado TEXT NOT NULL,
     area_actual_id INTEGER,
+    maquina_equipo TEXT,
     usuario_creador_id INTEGER,
     fecha_creacion DATETIME DEFAULT CURRENT_TIMESTAMP,
     fecha_actualizacion DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -99,6 +100,8 @@ db.serialize(() => {
   db.run(addAreasResponsables, [], (err) => {
     // Si la columna ya existe, ignorar el error
   });
+
+  
 
   console.log('Tablas y datos iniciales creados correctamente.');
 });
